@@ -1,5 +1,5 @@
 import { ExtraButtonComponent, Setting } from "obsidian";
-import { ExtendedGraphSettingTab, getCMapData, NodeShape, ExtendedGraphInstances, SettingColorPalette, SettingsSection, ShapeEnum, setupNumberInput, t } from "../internal";
+import { ExtendedGraphSettingTab, getCMapData, HoverBranchVisualStyle, NodeShape, ExtendedGraphInstances, SettingColorPalette, SettingsSection, ShapeEnum, setupNumberInput, t } from "../internal";
 
 export class SettingLocal extends SettingsSection {
     depthColormapSetting: SettingColorPalette;
@@ -11,6 +11,7 @@ export class SettingLocal extends SettingsSection {
 
     protected override addBody() {
         this.addColorBasedOnDepth();
+        this.addHoverBranchVisualStyle();
         this.addCurrentNodeColor();
         this.addCurrentNodeSize();
         this.addCurrentNodeShape();
@@ -45,6 +46,24 @@ export class SettingLocal extends SettingsSection {
 
         // Push to body list
         this.elementsBody.push(this.depthColormapSetting.settingEl);
+    }
+
+    private addHoverBranchVisualStyle() {
+        this.elementsBody.push(new Setting(this.containerEl)
+            .setName(t("features.hoverBranchVisualStyle"))
+            .setDesc(t("features.hoverBranchVisualStyleDesc"))
+            .addDropdown(cb => {
+                cb.addOption("tone", t("features.hoverBranchVisualStyleTone"));
+                cb.addOption("dashed", t("features.hoverBranchVisualStyleDashed"));
+                cb.setValue(ExtendedGraphInstances.settings.hoverBranchVisualStyle ?? "tone");
+                cb.onChange(async (value) => {
+                    ExtendedGraphInstances.settings.hoverBranchVisualStyle = (value === "dashed" ? "dashed" : "tone") as HoverBranchVisualStyle;
+                    await ExtendedGraphInstances.plugin.saveSettings();
+                    for (const instances of ExtendedGraphInstances.graphsManager.allInstances.values()) {
+                        instances.graphEventsDispatcher.branches?.onCSSChange();
+                    }
+                });
+            }).settingEl);
     }
 
     private addCurrentNodeColor() {

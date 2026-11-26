@@ -28,6 +28,7 @@ export type ExternalLinkOption = 'none' | 'domain' | 'href' | 'domain_and_href';
 export type ExternalLinkOpenMode = 'web' | 'note' | 'choice';
 export type NodesSelectionMode = 'replace' | 'add' | 'subtract' | 'intersect';
 export type GraphStatsDirection = 'normal' | 'reversed' | 'undirected';
+export type HoverBranchVisualStyle = 'tone' | 'dashed';
 
 type InteractiveSettings = {
     colormap: string;
@@ -130,6 +131,7 @@ export interface ExtendedGraphSettings {
     // Local graph
     colorBasedOnDepth: boolean;
     depthColormap: string;
+    hoverBranchVisualStyle: HoverBranchVisualStyle;
     currentNode: {
         useColor: boolean,
         color: string, // Hex codes, so it's easier to human read
@@ -367,6 +369,7 @@ export const DEFAULT_SETTINGS: ExtendedGraphSettings = {
     // Local graph
     colorBasedOnDepth: false,
     depthColormap: "rainbow",
+    hoverBranchVisualStyle: 'tone',
     currentNode: {
         useColor: false,
         color: "#000000",

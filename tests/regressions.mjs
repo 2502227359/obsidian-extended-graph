@@ -28,6 +28,7 @@ import { graphKeyboard, graphPanelMotion, graphFadeContinuity } from './graph-mo
 import { localDepthChanges, localDepthLayout, localDepthSessions, localDepthLimit, localDepthState } from './local-depth.mjs';
 import { previewLongTitle, previewSameNameTitle } from './preview-title.mjs';
 import { previewFloatingLayout, previewFloatDrag, previewFloatingInteractions } from './preview-layout.mjs';
+import { previewDualViewAndAutoList, previewVisualStyleSetting } from './preview-redesign.mjs';
 
 function graphWithNodes(...ids) {
     const graph = new GraphologyGraph();
@@ -37,6 +38,8 @@ function graphWithNodes(...ids) {
 }
 
 const cases = {
+    '悬浮关联双视图切换与高连接自动切列表': previewDualViewAndAutoList,
+    '悬浮关联区分样式设置支持颜色深浅与虚线切换': previewVisualStyleSetting,
     '关联预览所有宽度浮动且保持完整画布': previewFloatingLayout,
     '关联预览窄窗拖动并保持递归位置': previewFloatDrag,
     '关联预览宽窗浮动时节点命中拖动与Alt定位准确': previewFloatingInteractions,

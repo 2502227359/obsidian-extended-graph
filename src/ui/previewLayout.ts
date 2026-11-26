@@ -30,7 +30,7 @@ export class PreviewLayout extends Component {
     }
 
     startDrag(event: PointerEvent): void {
-        if (event.button !== 0 || (event.target as Element).closest("button, a")) return;
+        if (event.button !== 0 || (event.target as Element).closest("button, a, [role='group']")) return;
         const bounds = this.instances.view.contentEl.getBoundingClientRect(), panel = this.root!.getBoundingClientRect();
         event.preventDefault();
         this.drag = { id: event.pointerId, start: { x: event.clientX, y: event.clientY }, origin: { x: panel.left - bounds.left, y: panel.top - bounds.top } };

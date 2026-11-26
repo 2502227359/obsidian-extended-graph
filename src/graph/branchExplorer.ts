@@ -64,6 +64,15 @@ export class BranchExplorer extends Component {
             enter: (path, event, region = "main") => this.enter(path, event, region),
             leave: (region = "main") => this.leave(region),
             hold: region => this.hold(region),
+            highlight: path => this.preview.highlight(path),
+            explore: path => {
+                if (!this.enabled || !this.isAllowed(path)) return;
+                this.hold("mini");
+                window.clearTimeout(this.enterTimer);
+                this.candidate = path;
+                this.explore(path);
+            },
+            close: () => this.clearPreview(),
             retain: () => this.keepPreview(),
             relations: (source, target) => instances.graphEventsDispatcher.inputsManager.showRelations(target, source),
             open: (path, event) => { void this.open(path, event); },

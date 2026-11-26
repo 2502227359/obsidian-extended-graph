@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import { ExtendedGraphInstances } from '../src/pluginInstances.ts';
+import { waitFor } from './graph-fixture.mjs';
+
+async function openLocal(plugin, rootPath, anchorPath) {
+    const leaf = plugin.app.workspace.getLeaf('tab');
+    leaf.setPinned(true);
+    await leaf.setViewState({ type: 'localgraph', state: { file: rootPath }, active: true });
+    await waitFor(() => leaf.view.renderer?.nodes.some(node => node.id === anchorPath), '局部图谱应显示锚点');
+    leaf.setPinned(false);
+    const manager = ExtendedGraphInstances.graphsManager;
+    manager.graphLeavesManager.initLeaf(leaf);
+    manager.lifecycleManager.enablePlugin(leaf.view, undefined, false);
+    await waitFor(() => manager.allInstances.get(leaf.id)?.graphEventsDispatcher.branches, '悬浮关联模块应就绪');
+    return leaf;
+}
+
+async function hoverNode(leaf, path) {
+    const toggle = leaf.view.contentEl.querySelector('.eg-hover-branches-toggle');
+    if (toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
+    leaf.view.renderer.onNodeHover(new MouseEvent('mousemove', { clientX: 500, clientY: 340 }), path, '');
+    await waitFor(() => {
+        const panel = leaf.view.contentEl.querySelector('.eg-branch-preview');
+        return panel && !panel.hidden && panel.dataset.anchor === path;
+    }, '浮窗应显示目标节点');
+    await waitFor(() => leaf.view.renderer.hanger.children.find(c => c.name === 'eg-branch-layer')?.alpha > 0.9, '临时层应完成淡入');
+    return leaf.view.contentEl.querySelector('.eg-branch-preview');
+}
+
+export async function previewDualViewAndAutoList(plugin) {
+    const { app } = plugin;
+    const root = `preview-redesign-${Date.now()}`;
+    const created = [];
+    let smallLeaf, denseLeaf;
+    try {
+        await app.vault.createFolder(root);
+        // 1. 常规样本（≤ 8 关联）
+        const rootA = await app.vault.create(`${root}/RootA.md`, '[[AnchorA]]\n');
+        const anchorA = await app.vault.create(`${root}/AnchorA.md`, '[[Out1]] [[Out2]]\n');
+        const out1 = await app.vault.create(`${root}/Out1.md`, '[[NextHop]]\n');
+        const out2 = await app.vault.create(`${root}/Out2.md`, '# Out2\n');
+        const in1 = await app.vault.create(`${root}/In1.md`, '[[AnchorA]]\n');
+        const nextHop = await app.vault.create(`${root}/NextHop.md`, '# Next\n');
+        created.push(rootA, anchorA, out1, out2, in1, nextHop);
+
+        // 2. 高连接样本（> 8 关联，应自动切列表）
+        const rootB = await app.vault.create(`${root}/RootB.md`, '[[DenseAnchor]]\n');
+        const denseTargets = [];
+        for (let i = 1; i <= 10; ++i) {
+            const f = await app.vault.create(`${root}/D${String(i).padStart(2, '0')}.md`, `# D${i}\n`);
+            denseTargets.push(f);
+            created.push(f);
+        }
+        const denseAnchor = await app.vault.create(
+            `${root}/DenseAnchor.md`,
+            denseTargets.map(f => `[[${f.path.slice(0, -3)}]]`).join(' '),
+        );
+        created.push(rootB, denseAnchor);
+
+        await waitFor(() =>
+            app.metadataCache.resolvedLinks[rootA.path]?.[anchorA.path]
+            && app.metadataCache.resolvedLinks[anchorA.path]?.[out1.path]
+            && app.metadataCache.resolvedLinks[in1.path]?.[anchorA.path]
+            && denseTargets.every(f => app.metadataCache.resolvedLinks[denseAnchor.path]?.[f.path]),
+            '重设计样本链接应完成索引',
+        );
+
+        // 验证常规节点默认小图、标签外置不压圆圈、无中心重复文字
+        smallLeaf = await openLocal(plugin, rootA.path, anchorA.path);
+        const panel = await hoverNode(smallLeaf, anchorA.path);
+        assert.equal(panel.dataset.viewMode, 'map', '≤ 8 个关联默认应显示关系小图');
+        const anchorGroup = panel.querySelector(`g.eg-branch-preview-node.is-anchor[data-path="${CSS.escape(anchorA.path)}"]`);
+        assert.ok(anchorGroup, '小图应包含中心节点');
+        assert.equal(anchorGroup.querySelector('text'), null, '中心节点不应再绘制重复遮挡文字');
+
+        const neighborGroups = [...panel.querySelectorAll('g.eg-branch-preview-node:not(.is-anchor)')];
+        assert.ok(neighborGroups.length >= 3, '小图应显示邻居节点');
+        for (const group of neighborGroups) {
+            const circle = group.querySelector('.eg-branch-preview-circle').getBoundingClientRect();
+            const label = group.querySelector('.eg-branch-preview-label').getBoundingClientRect();
+            const cx = circle.left + circle.width / 2;
+            const cy = circle.top + circle.height / 2;
+            const coversCenter = cx >= label.left && cx <= label.right && cy >= label.top && cy <= label.bottom;
+            assert.equal(coversCenter, false, `小图节点标签不应覆盖圆心：${group.dataset.path}`);
+        }
+
+        // 手动切换至列表视图并验证联动高亮、不误触跳层、引用按钮与显式下钻
+        panel.dispatchEvent(new PointerEvent('pointerenter'));
+        smallLeaf.view.renderer.onNodeUnhover();
+        panel.querySelector('.eg-branch-preview-view-btn[data-view="list"]').click();
+        assert.equal(panel.dataset.viewMode, 'list', '点击列表图标应切换为结构化列表');
+        const row = panel.querySelector(`.eg-branch-preview-row[data-path="${CSS.escape(out1.path)}"]`);
+        assert.ok(row, '列表视图应展示邻居行');
+        row.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
+        assert.ok(row.classList.contains('is-highlighted'), '悬停列表行应高亮自身');
+        const layer = smallLeaf.view.renderer.hanger.children.find(c => c.name === 'eg-branch-layer');
+        const otherGhost = layer.children.find(c => c.name === `eg-branch-node:${out2.path}`);
+        assert.ok(otherGhost.alpha < 0.5, '悬停列表行应同步压暗主图其他非高亮临时节点');
+        await new Promise(resolve => setTimeout(resolve, 380));
+        assert.equal(panel.dataset.anchor, anchorA.path, '列表视图悬停行不应自动跳入下一层');
+
+        // 点击列表行引用按钮打开关联位置面板
+        row.querySelector('[data-row-action="relations"]').click();
+        await waitFor(() => smallLeaf.view.contentEl.querySelector('.eg-relations-panel'), '列表行引用按钮应打开关联面板');
+        smallLeaf.view.contentEl.querySelector('.eg-relations-close').click();
+
+        // 点击列表行深入按钮下钻到下一层并显示面包屑
+        const currentRow = panel.querySelector(`.eg-branch-preview-row[data-path="${CSS.escape(out1.path)}"]`);
+        currentRow.querySelector('[data-row-action="explore"]').click();
+        await waitFor(() => panel.dataset.anchor === out1.path, '点击深入按钮应下钻到下一层');
+        assert.ok(panel.querySelector(`.eg-branch-preview-trail-path[data-path="${CSS.escape(anchorA.path)}"]`), '下钻后应显示祖先面包屑');
+
+        // Escape 键应关闭浮窗
+        panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        assert.equal(panel.hidden, true, '按 Esc 应收起浮窗');
+
+        // 验证高连接节点（> 8 关联）自动切列表，且允许手动切小图
+        denseLeaf = await openLocal(plugin, rootB.path, denseAnchor.path);
+        const densePanel = await hoverNode(denseLeaf, denseAnchor.path);
+        assert.equal(densePanel.dataset.viewMode, 'list', '> 8 个关联应自动默认切换为列表视图');
+        assert.ok(densePanel.querySelectorAll('.eg-branch-preview-row').length >= 10, '列表应展示全部高连接关联');
+        densePanel.querySelector('.eg-branch-preview-view-btn[data-view="map"]').click();
+        assert.equal(densePanel.dataset.viewMode, 'map', '高连接节点仍支持手动切回关系小图');
+        assert.ok(densePanel.querySelector('.eg-branch-preview-dense-tip'), '高连接小图应提示可切换列表');
+    } finally {
+        smallLeaf?.detach();
+        denseLeaf?.detach();
+        for (const file of created) {
+            if (app.vault.getAbstractFileByPath(file.path)) await app.vault.delete(file);
+        }
+    }
+}
+
+export async function previewVisualStyleSetting(plugin) {
+    const { app } = plugin;
+    const settings = ExtendedGraphInstances.settings;
+    const original = settings.hoverBranchVisualStyle;
+    const root = `preview-style-${Date.now()}`;
+    const created = [];
+    let leaf;
+    try {
+        await app.vault.createFolder(root);
+        const rootFile = await app.vault.create(`${root}/Root.md`, '[[Anchor]]\n');
+        const anchor = await app.vault.create(`${root}/Anchor.md`, '[[Target]]\n');
+        const target = await app.vault.create(`${root}/Target.md`, '# Target\n');
+        created.push(rootFile, anchor, target);
+        await waitFor(() =>
+            app.metadataCache.resolvedLinks[rootFile.path]?.[anchor.path]
+            && app.metadataCache.resolvedLinks[anchor.path]?.[target.path],
+            '样式测试样本应完成索引',
+        );
+
+        assert.equal(settings.hoverBranchVisualStyle, 'tone', '悬浮关联区分方式应默认使用颜色深浅');
+        leaf = await openLocal(plugin, rootFile.path, anchor.path);
+        const panel = await hoverNode(leaf, anchor.path);
+        assert.equal(panel.dataset.visualStyle, 'tone');
+
+        settings.hoverBranchVisualStyle = 'dashed';
+        ExtendedGraphInstances.graphsManager.allInstances.get(leaf.id).graphEventsDispatcher.branches.onCSSChange();
+        assert.equal(panel.dataset.visualStyle, 'dashed', '切换为虚线样式后浮窗应即时更新');
+    } finally {
+        settings.hoverBranchVisualStyle = original;
+        leaf?.detach();
+        for (const file of created) {
+            if (app.vault.getAbstractFileByPath(file.path)) await app.vault.delete(file);
+        }
+    }
+}

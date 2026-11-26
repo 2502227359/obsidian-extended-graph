@@ -1,6 +1,7 @@
 import { Container, Graphics, Text } from "pixi.js";
 import type { NeighborBranch, BranchEdge } from "../relations/neighbors";
-import type { GraphInstances } from "../pluginInstances";
+import { ExtendedGraphInstances, type GraphInstances } from "../pluginInstances";
+import type { HoverBranchVisualStyle } from "../settings/settings";
 import * as Color from "../colors/color-bits";
 import { nodeLabel } from "../ui/nodeLabels";
 
@@ -10,6 +11,9 @@ export interface PreviewCallbacks {
     enter(path: string, event: MouseEvent, region?: PreviewRegion): void;
     leave(region?: PreviewRegion): void;
     hold(region: PreviewRegion): void;
+    highlight(path?: string): void;
+    explore(path: string): void;
+    close(): void;
     retain(): void;
     relations(source: string, target: string): void;
     open(path: string, event: MouseEvent): void;
@@ -34,13 +38,13 @@ interface PreviewNode {
 interface PreviewEdge {
     edge: BranchEdge;
     graphic: Graphics;
+    trail: boolean;
 }
 
 interface PreviewColors {
-    ghostFill: number;
-    ghostOutline: number;
-    edge: number;
-    ring: number;
+    accent: number;
+    accentText: number;
+    surface: number;
     text: number;
 }
 
@@ -53,9 +57,12 @@ export class PreviewLayer {
     private anchor = "";
     private visiblePaths: string[] = [];
     private visibleEdges: BranchEdge[] = [];
+    private trailEdgeKeys = new Set<string>();
+    private edgeKeys = new Set<string>();
     private alpha = 0;
     private anchorOrigin: Point = { x: 0, y: 0 };
     private colors: PreviewColors;
+    private highlightedPath?: string;
 
     constructor(private readonly instances: GraphInstances, private readonly callbacks: PreviewCallbacks) { }
 
@@ -69,6 +76,8 @@ export class PreviewLayer {
         this.anchorOrigin = origin;
         this.visiblePaths = this.uniquePaths([branch.anchor, ...trail, ...branch.nodes]);
         this.visibleEdges = this.uniqueEdges([...trailEdges, ...branch.edges]);
+        this.trailEdgeKeys = new Set(trailEdges.map(edge => this.edgeKey(edge.source, edge.target)));
+        this.edgeKeys = new Set(this.visibleEdges.map(edge => this.edgeKey(edge.source, edge.target)));
         this.buildNodes(previous);
         this.buildEdges();
         this.updatePositions();
@@ -79,7 +88,16 @@ export class PreviewLayer {
     onCSSChange(): void {
         this.refreshColors();
         if (!this.root) return;
-        for (const node of this.nodes.values()) this.refreshNodeColors(node);
+        for (const node of this.nodes.values()) this.refreshNodeVisuals(node);
+        for (const edge of this.edges) this.drawEdge(edge);
+        this.instances.renderer.changed();
+    }
+
+    setHighlight(path?: string): void {
+        if (this.highlightedPath === path) return;
+        this.highlightedPath = path;
+        if (!this.root) return;
+        for (const node of this.nodes.values()) this.refreshNodeVisuals(node);
         for (const edge of this.edges) this.drawEdge(edge);
         this.instances.renderer.changed();
     }
@@ -97,6 +115,9 @@ export class PreviewLayer {
         this.offsets.clear();
         this.visiblePaths = [];
         this.visibleEdges = [];
+        this.trailEdgeKeys.clear();
+        this.edgeKeys.clear();
+        this.highlightedPath = undefined;
         this.alpha = 0;
         if (this.root) {
             this.root.removeFromParent();
@@ -116,7 +137,7 @@ export class PreviewLayer {
     private buildNodes(previous: Map<string, Point>): void {
         if (!this.root) return;
         const missing = this.visiblePaths.filter(path => !this.corePosition(path) && path !== this.anchor && !previous.has(path));
-        const radius = Math.max(90, 48 + missing.length * 11);
+        const baseAngle = this.outwardAngle();
         let missingIndex = 0;
         for (const path of this.visiblePaths) {
             const core = !!this.corePosition(path);
@@ -128,7 +149,7 @@ export class PreviewLayer {
                 group.addChild(previewNode.ring);
             }
             else {
-                this.offsets.set(path, this.nodeOffset(path, previous, missingIndex, missing.length, radius));
+                this.offsets.set(path, this.nodeOffset(path, previous, missingIndex, missing.length, baseAngle));
                 if (missing.includes(path)) ++missingIndex;
                 this.buildGhost(previewNode);
             }
@@ -141,7 +162,7 @@ export class PreviewLayer {
         const { group, path } = node;
         const shape = new Graphics();
         node.shape = shape;
-        this.drawGhost(shape);
+        this.drawGhost(shape, path);
         shape.eventMode = "static";
         shape.cursor = "pointer";
         node.label = this.createLabel(path);
@@ -153,10 +174,33 @@ export class PreviewLayer {
         this.bindNodeEvents(shape, path);
     }
 
-    private nodeOffset(path: string, previous: Map<string, Point>, index: number, total: number, radius: number): Point {
+    private nodeOffset(path: string, previous: Map<string, Point>, index: number, total: number, baseAngle: number): Point {
         if (path === this.anchor) return { x: 0, y: 0 };
         const point = previous.get(path);
-        return point ? { x: point.x - this.anchorOrigin.x, y: point.y - this.anchorOrigin.y } : this.radialOffset(index, total, radius);
+        return point ? { x: point.x - this.anchorOrigin.x, y: point.y - this.anchorOrigin.y } : this.outwardOffset(index, total, baseAngle);
+    }
+
+    private outwardAngle(): number {
+        const coreNodes = this.instances.renderer.nodes.filter(node => node.id !== this.anchor && Number.isFinite(node.x) && Number.isFinite(node.y));
+        if (!coreNodes.length) return -Math.PI / 2;
+        let sumX = 0, sumY = 0;
+        for (const node of coreNodes) {
+            sumX += node.x;
+            sumY += node.y;
+        }
+        const cx = sumX / coreNodes.length, cy = sumY / coreNodes.length;
+        const dx = this.anchorOrigin.x - cx, dy = this.anchorOrigin.y - cy;
+        return Math.hypot(dx, dy) > 8 ? Math.atan2(dy, dx) : -Math.PI / 2;
+    }
+
+    private outwardOffset(index: number, total: number, baseAngle: number): Point {
+        const baseRadius = Math.max(88, 60 + Math.min(total, 10) * 7);
+        if (total <= 1) return { x: Math.cos(baseAngle) * baseRadius, y: Math.sin(baseAngle) * baseRadius };
+        const spread = total > 8 ? Math.PI * 1.45 : Math.min(Math.PI * 1.12, 0.65 + total * 0.23);
+        const ratio = index / (total - 1) - 0.5;
+        const angle = baseAngle + ratio * spread;
+        const radius = total > 6 && index % 2 === 1 ? baseRadius + 40 : baseRadius;
+        return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
     }
 
     private buildEdges(): void {
@@ -168,7 +212,7 @@ export class PreviewLayer {
             graphic.eventMode = "static";
             graphic.cursor = "context-menu";
             this.bindEdgeEvents(graphic);
-            this.edges.push({ edge, graphic });
+            this.edges.push({ edge, graphic, trail: this.trailEdgeKeys.has(this.edgeKey(edge.source, edge.target)) });
             this.root.addChildAt(graphic, 0);
         }
     }
@@ -180,20 +224,103 @@ export class PreviewLayer {
             const position = node.core ? this.corePosition(path) : this.add(anchorPoint, this.offsets.get(path));
             if (!position) continue;
             node.group.position.set(position.x, position.y);
-            if (node.ring) this.drawRing(node.ring, this.coreRadius(path));
+            if (node.ring) this.drawRing(node.ring, path, this.coreRadius(path));
         }
         for (const edge of this.edges) this.drawEdge(edge);
     }
 
     private drawEdge(item: PreviewEdge): void {
-        const source = this.positionOf(item.edge.source);
-        const target = this.positionOf(item.edge.target);
-        if (!source || !target) return;
+        const rawSource = this.positionOf(item.edge.source);
+        const rawTarget = this.positionOf(item.edge.target);
+        if (!rawSource || !rawTarget) return;
+        const dx = rawTarget.x - rawSource.x, dy = rawTarget.y - rawSource.y;
+        const dist = Math.hypot(dx, dy);
         item.graphic.clear();
-        item.graphic.lineStyle({ width: 2, color: this.colors.edge, alpha: 0.68 });
-        item.graphic.moveTo(source.x, source.y);
-        item.graphic.lineTo(target.x, target.y);
-        this.drawArrow(item.graphic, source, target);
+        if (dist < 2) return;
+
+        const ux = dx / dist, uy = dy / dist;
+        const hasReverse = this.edgeKeys.has(this.edgeKey(item.edge.target, item.edge.source));
+        const shift = hasReverse ? 2.5 : 0;
+        const nx = -uy * shift, ny = ux * shift;
+
+        const startPad = this.nodeVisualRadius(item.edge.source) + 2;
+        const endPad = this.nodeVisualRadius(item.edge.target) + 3;
+        if (dist <= startPad + endPad + 4) return;
+
+        const start: Point = { x: rawSource.x + ux * startPad + nx, y: rawSource.y + uy * startPad + ny };
+        const end: Point = { x: rawTarget.x - ux * endPad + nx, y: rawTarget.y - uy * endPad + ny };
+
+        const style = this.visualStyle();
+        const isOutgoing = item.edge.source === this.anchor;
+        const isIncoming = item.edge.target === this.anchor;
+        const isGhostEdge = !this.nodes.get(item.edge.source)?.core || !this.nodes.get(item.edge.target)?.core;
+        const highlighted = !!this.highlightedPath && (item.edge.source === this.highlightedPath || item.edge.target === this.highlightedPath);
+        const dimmed = !!this.highlightedPath && !highlighted;
+
+        let width = 1.6;
+        let alpha = 0.72;
+        if (highlighted) {
+            width = 2.4;
+            alpha = 0.95;
+        } else if (dimmed) {
+            width = 1.3;
+            alpha = 0.16;
+        } else if (item.trail) {
+            width = 2.0;
+            alpha = 0.88;
+        } else if (style === "tone") {
+            if (isOutgoing) { width = 1.8; alpha = 0.80; }
+            else if (isIncoming) { width = 1.4; alpha = 0.42; }
+            else { width = 1.4; alpha = 0.48; }
+        } else {
+            width = isOutgoing ? 1.7 : 1.5;
+            alpha = isOutgoing ? 0.78 : 0.65;
+        }
+
+        const useDashed = style === "dashed" && !item.trail && (isIncoming || isGhostEdge);
+        const lineEnd: Point = { x: end.x - ux * 5, y: end.y - uy * 5 };
+        item.graphic.lineStyle({ width, color: this.colors.accentText, alpha });
+        if (useDashed) this.drawDashedSegment(item.graphic, start, lineEnd, 5, 4);
+        else {
+            item.graphic.moveTo(start.x, start.y);
+            item.graphic.lineTo(lineEnd.x, lineEnd.y);
+        }
+        this.drawArrow(item.graphic, start, end, alpha);
+    }
+
+    private drawDashedSegment(graphic: Graphics, start: Point, end: Point, dash: number, gap: number): void {
+        const dx = end.x - start.x, dy = end.y - start.y;
+        const length = Math.hypot(dx, dy);
+        if (!length) return;
+        const ux = dx / length, uy = dy / length;
+        let traveled = 0;
+        while (traveled < length) {
+            const segEnd = Math.min(length, traveled + dash);
+            graphic.moveTo(start.x + ux * traveled, start.y + uy * traveled);
+            graphic.lineTo(start.x + ux * segEnd, start.y + uy * segEnd);
+            traveled = segEnd + gap;
+        }
+    }
+
+    private drawArrow(graphic: Graphics, source: Point, target: Point, alpha: number): void {
+        const angle = Math.atan2(target.y - source.y, target.x - source.x);
+        const wing = 7.5;
+        const spread = 0.48;
+        const left: Point = { x: target.x - Math.cos(angle - spread) * wing, y: target.y - Math.sin(angle - spread) * wing };
+        const right: Point = { x: target.x - Math.cos(angle + spread) * wing, y: target.y - Math.sin(angle + spread) * wing };
+        graphic.lineStyle(0);
+        graphic.beginFill(this.colors.accentText, alpha);
+        graphic.moveTo(target.x, target.y);
+        graphic.lineTo(left.x, left.y);
+        graphic.lineTo(right.x, right.y);
+        graphic.closePath();
+        graphic.endFill();
+    }
+
+    private nodeVisualRadius(path: string): number {
+        const node = this.nodes.get(path);
+        if (!node) return 12;
+        return node.core ? this.coreRadius(path) : (this.highlightedPath === path ? 12.5 : 11);
     }
 
     private positionOf(path: string): Point | undefined {
@@ -238,7 +365,7 @@ export class PreviewLayer {
             const length = dx * dx + dy * dy;
             if (!length) continue;
             const t = Math.max(0, Math.min(1, ((point.x - source.x) * dx + (point.y - source.y) * dy) / length));
-            if (Math.hypot(point.x - source.x - t * dx, point.y - source.y - t * dy) <= 6) return edge;
+            if (Math.hypot(point.x - source.x - t * dx, point.y - source.y - t * dy) <= 7) return edge;
         }
     }
 
@@ -246,14 +373,6 @@ export class PreviewLayer {
         const bounds = this.instances.renderer.interactiveEl.getBoundingClientRect();
         const screen = this.instances.renderer.px.renderer.screen;
         return { x: (event.clientX - bounds.left) * screen.width / bounds.width, y: (event.clientY - bounds.top) * screen.height / bounds.height };
-    }
-
-    private drawArrow(graphic: Graphics, source: Point, target: Point): void {
-        const angle = Math.atan2(target.y - source.y, target.x - source.x);
-        const tip = { x: target.x - Math.cos(angle) * 21, y: target.y - Math.sin(angle) * 21 };
-        graphic.moveTo(tip.x - Math.cos(angle - 0.5) * 9, tip.y - Math.sin(angle - 0.5) * 9);
-        graphic.lineTo(tip.x, tip.y);
-        graphic.lineTo(tip.x - Math.cos(angle + 0.5) * 9, tip.y - Math.sin(angle + 0.5) * 9);
     }
 
     private corePosition(path: string): Point | undefined {
@@ -264,8 +383,8 @@ export class PreviewLayer {
 
     private coreRadius(path: string): number {
         const node = this.instances.renderer.nodes.find(item => item.id === path);
-        if (!node) return 20;
-        return Math.max(18, Math.min(100, node.getSize() + 8));
+        if (!node) return 15;
+        return Math.max(14, Math.min(96, node.getSize() + 6));
     }
 
     private createRing(): Graphics {
@@ -274,16 +393,30 @@ export class PreviewLayer {
         return ring;
     }
 
-    private drawRing(ring: Graphics, radius: number): void {
+    private drawRing(ring: Graphics, path: string, radius: number): void {
         ring.clear();
-        ring.lineStyle({ width: 3, color: this.colors.ring, alpha: 0.9 });
+        const isAnchor = path === this.anchor;
+        const highlighted = this.highlightedPath === path;
+        const dimmed = !!this.highlightedPath && !highlighted && !isAnchor;
+        const incomingOnly = this.isIncomingOnly(path);
+        const style = this.visualStyle();
+
+        if (isAnchor || highlighted) {
+            ring.beginFill(this.colors.accent, isAnchor ? 0.14 : 0.18);
+            ring.drawCircle(0, 0, radius + 4.5);
+            ring.endFill();
+        }
+
+        const ringAlpha = dimmed ? 0.25 : (isAnchor || highlighted ? 0.95 : (style === "tone" && incomingOnly ? 0.50 : 0.80));
+        const ringWidth = isAnchor ? 2.2 : (highlighted ? 2.5 : 1.8);
+        ring.lineStyle({ width: ringWidth, color: this.colors.accentText, alpha: ringAlpha });
         ring.drawCircle(0, 0, radius);
     }
 
     private createLabel(path: string): Text {
         const label = new Text(nodeLabel(path, this.visiblePaths, 14), { fontSize: 12, fill: this.colors.text });
         label.anchor.set(0.5, 0);
-        label.position.set(0, 23);
+        label.position.set(0, 19);
         label.eventMode = "none";
         return label;
     }
@@ -291,9 +424,13 @@ export class PreviewLayer {
     private bindNodeEvents(shape: Graphics | Text, path: string): void {
         shape.on("pointerover", event => {
             this.callbacks.hold("main");
+            this.callbacks.highlight(path);
             this.callbacks.enter(path, this.mouseEvent(event), "main");
         });
-        shape.on("pointerout", () => this.callbacks.leave("main"));
+        shape.on("pointerout", () => {
+            this.callbacks.highlight(undefined);
+            this.callbacks.leave("main");
+        });
     }
 
     private bindEdgeEvents(graphic: Graphics): void {
@@ -303,15 +440,17 @@ export class PreviewLayer {
         graphic.on("pointerout", () => this.callbacks.leave("main"));
     }
 
-    private radialOffset(index: number, total: number, radius: number): Point {
-        const angle = -Math.PI / 2 + (Math.PI * 2 * index) / Math.max(1, total);
-        return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
-    }
-
     private relationEdge(path: string): BranchEdge | undefined {
         return this.visibleEdges.find(edge => edge.source === this.anchor && edge.target === path)
             ?? this.visibleEdges.find(edge => edge.target === this.anchor && edge.source === path)
             ?? this.visibleEdges.find(edge => edge.source === path || edge.target === path);
+    }
+
+    private isIncomingOnly(path: string): boolean {
+        if (path === this.anchor) return false;
+        const outgoing = this.edgeKeys.has(this.edgeKey(this.anchor, path));
+        const incoming = this.edgeKeys.has(this.edgeKey(path, this.anchor));
+        return incoming && !outgoing;
     }
 
     private add(left: Point, right?: Point): Point {
@@ -322,39 +461,104 @@ export class PreviewLayer {
         return [...new Set(paths.filter(Boolean))];
     }
 
+    private edgeKey(source: string, target: string): string {
+        return `${source}\u0000${target}`;
+    }
+
     private uniqueEdges(edges: BranchEdge[]): BranchEdge[] {
         const seen = new Set<string>();
         return edges.filter(edge => {
-            const key = `${edge.source}\u0000${edge.target}`;
+            const key = this.edgeKey(edge.source, edge.target);
             if (seen.has(key)) return false;
             seen.add(key);
             return true;
         });
     }
 
-    private drawGhost(shape: Graphics): void {
+    private drawGhost(shape: Graphics, path: string): void {
         shape.clear();
-        shape.beginFill(this.colors.ghostFill, 0.92);
-        shape.lineStyle({ width: 2, color: this.colors.ghostOutline, alpha: 0.75 });
-        shape.drawCircle(0, 0, 18);
+        const highlighted = this.highlightedPath === path;
+        const incomingOnly = this.isIncomingOnly(path);
+        const style = this.visualStyle();
+
+        // 保留充足点击/拖动热区
+        shape.beginFill(0xffffff, 0.001);
+        shape.drawCircle(0, 0, 16);
         shape.endFill();
+
+        const outerR = highlighted ? 12.5 : 11;
+        const innerR = highlighted ? 6.5 : 5.5;
+
+        if (highlighted) {
+            shape.beginFill(this.colors.accent, 0.18);
+            shape.drawCircle(0, 0, 16.5);
+            shape.endFill();
+        }
+
+        if (style === "dashed") {
+            shape.beginFill(this.colors.surface, 0.92);
+            shape.drawCircle(0, 0, outerR);
+            shape.endFill();
+            shape.beginFill(this.colors.accent, highlighted ? 0.20 : 0.12);
+            shape.drawCircle(0, 0, outerR);
+            shape.endFill();
+            this.drawDashedCircle(shape, outerR, highlighted ? 1.8 : 1.4, highlighted ? 0.95 : 0.76);
+            shape.lineStyle(0);
+            shape.beginFill(this.colors.accent, highlighted ? 0.98 : 0.85);
+            shape.drawCircle(0, 0, innerR);
+            shape.endFill();
+        } else {
+            // 颜色深浅区分：外圈柔和着色环 + 内核主色点（引出更深、引入更柔和）
+            const ringAlpha = highlighted ? 0.90 : (incomingOnly ? 0.40 : 0.65);
+            const fillAlpha = highlighted ? 0.24 : (incomingOnly ? 0.10 : 0.17);
+            const coreAlpha = highlighted ? 0.98 : (incomingOnly ? 0.60 : 0.88);
+            shape.beginFill(this.colors.surface, 0.94);
+            shape.drawCircle(0, 0, outerR);
+            shape.endFill();
+            shape.lineStyle({ width: highlighted ? 1.8 : 1.4, color: this.colors.accent, alpha: ringAlpha });
+            shape.beginFill(this.colors.accent, fillAlpha);
+            shape.drawCircle(0, 0, outerR);
+            shape.endFill();
+            shape.lineStyle(0);
+            shape.beginFill(this.colors.accent, coreAlpha);
+            shape.drawCircle(0, 0, innerR);
+            shape.endFill();
+        }
     }
 
-    private refreshNodeColors(node: PreviewNode): void {
-        if (node.shape) this.drawGhost(node.shape);
+    private drawDashedCircle(shape: Graphics, radius: number, width: number, alpha: number): void {
+        const segments = 12;
+        const step = (Math.PI * 2) / segments;
+        const dashArc = step * 0.58;
+        shape.lineStyle({ width, color: this.colors.accent, alpha });
+        for (let i = 0; i < segments; ++i) {
+            const start = i * step;
+            shape.moveTo(Math.cos(start) * radius, Math.sin(start) * radius);
+            shape.arc(0, 0, radius, start, start + dashArc);
+        }
+    }
+
+    private refreshNodeVisuals(node: PreviewNode): void {
+        const isAnchor = node.path === this.anchor;
+        const highlighted = this.highlightedPath === node.path;
+        const dimmed = !!this.highlightedPath && !highlighted && !isAnchor;
+        node.group.alpha = dimmed ? 0.34 : 1;
+        if (node.shape) this.drawGhost(node.shape, node.path);
         if (node.label) node.label.style.fill = this.colors.text;
-        if (node.ring) this.drawRing(node.ring, this.coreRadius(node.path));
+        if (node.ring) this.drawRing(node.ring, node.path, this.coreRadius(node.path));
+    }
+
+    private visualStyle(): HoverBranchVisualStyle {
+        return ExtendedGraphInstances.settings.hoverBranchVisualStyle === "dashed" ? "dashed" : "tone";
     }
 
     private refreshColors(): void {
         const style = this.instances.view.containerEl.win.getComputedStyle(this.instances.renderer.interactiveEl);
         const color = (variable: string) => Color.parseCSS(style.getPropertyValue(variable).trim()).rgb;
-        const accent = color("--interactive-accent");
         this.colors = {
-            ghostFill: accent,
-            ghostOutline: color("--text-on-accent"),
-            edge: color("--text-accent"),
-            ring: color("--text-accent"),
+            accent: color("--interactive-accent"),
+            accentText: color("--text-accent"),
+            surface: color("--background-primary"),
             text: color("--text-normal"),
         };
     }
