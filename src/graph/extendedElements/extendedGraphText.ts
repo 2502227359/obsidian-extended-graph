@@ -22,11 +22,22 @@ export class ExtendedGraphText {
     constructor(instances: GraphInstances, coreElement: GraphNode) {
         this.instances = instances;
         this.coreElement = coreElement;
-        this.coreGetTextStyle = this.coreElement.getTextStyle.bind(this.coreElement);
+        this.coreGetTextStyle = this.resolveBaseGetTextStyle(coreElement);
         this.onMouseEnter = this.onMouseEnter.bind(this);
         this.onMouseLeave = this.onMouseLeave.bind(this);
         this.restoreText = this.restoreText.bind(this);
         this.changeText = this.changeText.bind(this);
+    }
+
+    setCoreElement(coreElement: GraphNode): void {
+        this.coreElement = coreElement;
+        this.coreGetTextStyle = this.resolveBaseGetTextStyle(coreElement);
+    }
+
+    private resolveBaseGetTextStyle(coreElement: GraphNode): () => TextStyle {
+        const proto = Object.getPrototypeOf(coreElement) as { getTextStyle?: () => TextStyle } | null;
+        const fn = typeof proto?.getTextStyle === "function" ? proto.getTextStyle : coreElement.getTextStyle;
+        return fn.bind(coreElement);
     }
 
     init() {
@@ -63,8 +74,6 @@ export class ExtendedGraphText {
     // ================== Change font family to match the interface font
 
     updateTextStyle(): void {
-        if (!this.coreElement.text) return;
-
         const useCustomCSS = !!this.instances.extendedStyleEl;
         const addStroke = this.instances.settings.enableFeatures[this.instances.type]['names'] && this.instances.settings.addBackgroundToName;
         const useObsidianFont = ExtendedGraphInstances.settings.useObsidianFont !== false;
@@ -111,6 +120,8 @@ export class ExtendedGraphText {
             }
             else if (obsidianFont) {
                 coreStyle.fontFamily = `${obsidianFont}, ${fontNode}`;
+                // PixiJS 默认按拉丁字符测量字高且 padding=0，容易裁切中文楷体上下笔画，留出安全内边距避免残缺
+                coreStyle.padding = Math.max(coreStyle.padding || 0, 6);
             }
             if (addStroke) {
                 coreStyle.stroke = CSSBridge.backgroundColor;

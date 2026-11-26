@@ -11,7 +11,12 @@
 
 ## 二、本次变更影响范围
 
-- 本轮针对 CMBK 实景反馈完成三项精修，版本升级 `2.8.2`，作者保持 `coolmochi`（同步更新 `package.json`、`package-lock.json`、`manifest.json`、`versions.json`）：
+- 本轮修复 2.8.2 主图字体跟随的两项缺陷，版本升级 `2.8.3`，作者保持 `coolmochi`（同步更新四处版本文件）：
+  1. **修复个别节点漏替换字体**：移除 [extendedGraphText.ts](src/graph/extendedElements/extendedGraphText.ts) 中 `updateTextStyle()` 对 `coreElement.text` 已存在的前置返回，并从原型绑定原始 `getTextStyle`，同时在 [extendedGraphNode.ts](src/graph/extendedElements/extendedGraphNode.ts) 的 `onInitGraphicsCalled()` 与 `setCoreElement()` 中保持包装，确保惰性创建或图形重建后的全部节点都应用 Obsidian 字体。
+  2. **修复中文楷体笔画上下裁切残缺**：为 Pixi `TextStyle` 增加 `padding: 6` 安全内边距（同步覆盖主图正式节点与 [previewLayer.ts](src/graph/previewLayer.ts) 临时节点），避免 Pixi 按拉丁字高测量导致霞鹜文楷等中文字体上下笔画被切掉。
+- 本轮验证：新增惰性 `text` 节点字体包装及 `padding >= 6` 回归断言通过；4 项核心字体／双视图／主题／隔离回归全绿；CMBK 实机重载 `2.8.3`（`author: "coolmochi"`）后验证当前局部图谱全部 20 个节点 `missingFont: []`、`missingPad: []`，12 项保护文件哈希零变化，无新增错误。正式包备份在 `.test-results/releases/2.8.3`。
+
+- 上一轮针对 CMBK 实景反馈完成三项精修，版本升级 `2.8.2`，作者保持 `coolmochi`（同步更新 `package.json`、`package-lock.json`、`manifest.json`、`versions.json`）：
   1. **消除浮窗小图空白**：[branchPreview.ts](src/ui/branchPreview.ts) 改为实时计算节点与外置标签的实际垂直包围盒，动态裁切 SVG `viewBox` 并同步 `aspect-ratio`，彻底解决少节点时上下大片死白。
   2. **图谱节点跟随 Obsidian 字体**：在「显示」设置新增 `useObsidianFont` 开关（默认开启），[extendedGraphText.ts](src/graph/extendedElements/extendedGraphText.ts) 与 [previewLayer.ts](src/graph/previewLayer.ts) 统一读取 `--font-interface`（如 CMBK 中的 `霞鹜文楷等宽`），切换后实时生效且关闭可即时恢复默认字体。
   3. **Apple 极简风 UI 与实心圆点重设计**：面板改为通透毛玻璃浮层、去多余“关联预览”横条/硬分割线/默认灰底按钮与底栏说明字，标题直为主角配 Apple 药丸切换器与无框 `×`；小图与主图临时层统一采用饱满实心圆点 + 单层柔光晕（无靶心抠白点、连线留呼吸间隙、已有节点高亮外扩避开彩色分类弧）。
@@ -80,4 +85,4 @@
 
 ## 四、下次最该做的事
 
-在 CMBK 试用 2.8.2 的 Apple 极简浮窗、实心圆点样式与主图霞鹜文楷字体跟随效果（可在「显示」设置开关字体跟随，或在「局部图谱」切换颜色深浅／虚线样式）；如有细节微调需求继续迭代。两项历史生命周期问题继续延期。
+在 CMBK 核验 2.8.3 的全部节点楷体渲染完整性及 Apple 极简悬浮预览细节；两项历史生命周期问题继续延期。

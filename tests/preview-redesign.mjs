@@ -175,9 +175,24 @@ export async function previewVisualStyleSetting(plugin) {
             const coreStyle = coreNode.getTextStyle();
             const coreFont = Array.isArray(coreStyle.fontFamily) ? coreStyle.fontFamily.join(', ') : String(coreStyle.fontFamily);
             assert.ok(coreFont.includes('LXGW WenKai Test'), `主图节点应使用 Obsidian 界面字体：${coreFont}`);
+            assert.ok((coreStyle.padding || 0) >= 6, `主图字体样式应保留至少 6px 内边距防止楷体笔画裁切：padding=${coreStyle.padding}`);
+
+            // 模拟惰性创建 text（更新样式时 coreNode.text 尚不存在）与重建图形后仍应保持字体包装
+            const extNode = instance.nodesSet.extendedElementsMap.get(anchor.path);
+            const savedText = coreNode.text;
+            coreNode.text = undefined;
+            extNode.extendedText.restoreTextStyle?.();
+            extNode.extendedText.updateTextStyle();
+            coreNode.text = savedText;
+            const lazyStyle = coreNode.getTextStyle();
+            const lazyFont = Array.isArray(lazyStyle.fontFamily) ? lazyStyle.fontFamily.join(', ') : String(lazyStyle.fontFamily);
+            assert.ok(lazyFont.includes('LXGW WenKai Test'), '惰性创建 text 的节点也必须完成字体包装');
+            assert.ok((lazyStyle.padding || 0) >= 6, '惰性节点样式同样应包含防裁切内边距');
+
             const layer = leaf.view.renderer.hanger.children.find(c => c.name === 'eg-branch-layer');
             const ghostLabel = layer.children.flatMap(g => g.children.filter(c => c.text))[0];
             assert.ok(String(ghostLabel.style.fontFamily).includes('LXGW WenKai Test'), '主图临时节点也应使用 Obsidian 界面字体');
+            assert.ok((ghostLabel.style.padding || 0) >= 6, '主图临时节点也应包含防裁切内边距');
 
             settings.useObsidianFont = false;
             for (const node of instance.nodesSet.extendedElementsMap.values()) node.extendedText.updateTextStyle();

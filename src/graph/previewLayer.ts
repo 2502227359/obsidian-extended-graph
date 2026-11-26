@@ -420,10 +420,11 @@ export class PreviewLayer {
             fontSize: 12,
             fill: this.colors.text,
             fontFamily: this.labelFontFamily(),
+            padding: 6,
         });
         label.resolution = Math.min(2, this.instances.view.containerEl.win.devicePixelRatio || 1);
         label.anchor.set(0.5, 0);
-        label.position.set(0, 16);
+        label.position.set(0, 12);
         label.eventMode = "none";
         return label;
     }

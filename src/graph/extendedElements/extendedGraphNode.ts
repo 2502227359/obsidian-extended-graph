@@ -266,6 +266,7 @@ export abstract class ExtendedGraphNode extends ExtendedGraphElement<GraphNode> 
 
     private onInitGraphicsCalled() {
         this.graphicsWrapper?.connect();
+        this.extendedText.updateTextStyle();
     }
 
     private onRenderCalled() {
@@ -407,7 +408,7 @@ export abstract class ExtendedGraphNode extends ExtendedGraphElement<GraphNode> 
 
     override setCoreElement(coreElement: GraphNode | undefined): void {
         if (coreElement) {
-            this.extendedText.coreElement = coreElement;
+            this.extendedText.setCoreElement(coreElement);
         }
         super.setCoreElement(coreElement);
     }
