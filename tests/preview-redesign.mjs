@@ -139,10 +139,12 @@ export async function previewDualViewAndAutoList(plugin) {
             branches.frame();
         }
 
-        // 验证浮窗右下角手柄自由缩放与双击复位
+        // 验证浮窗右下角手柄自由缩放时小图与字体同步等比放大，且双击复位
+        panel.querySelector('.eg-branch-preview-view-btn[data-view="map"]').click();
         const handleSe = panel.querySelector('.eg-branch-preview-resize.is-se');
         assert.ok(handleSe, '浮窗应提供右下角缩放手柄');
         const beforeResize = panel.getBoundingClientRect();
+        const beforeCircle = panel.querySelector('.eg-branch-preview-node.is-anchor .eg-branch-preview-circle').getBoundingClientRect();
         handleSe.dispatchEvent(new PointerEvent('pointerdown', {
             button: 0,
             pointerId: 21,
@@ -152,22 +154,27 @@ export async function previewDualViewAndAutoList(plugin) {
         }));
         window.dispatchEvent(new PointerEvent('pointermove', {
             pointerId: 21,
-            clientX: beforeResize.right + 88,
-            clientY: beforeResize.bottom + 68,
+            clientX: beforeResize.right + 160,
+            clientY: beforeResize.bottom + 120,
             bubbles: true,
         }));
         window.dispatchEvent(new PointerEvent('pointerup', {
             pointerId: 21,
-            clientX: beforeResize.right + 88,
-            clientY: beforeResize.bottom + 68,
+            clientX: beforeResize.right + 160,
+            clientY: beforeResize.bottom + 120,
             bubbles: true,
         }));
         const afterResize = panel.getBoundingClientRect();
+        const afterCircle = panel.querySelector('.eg-branch-preview-node.is-anchor .eg-branch-preview-circle').getBoundingClientRect();
+        const scaleVar = Number.parseFloat(panel.style.getPropertyValue('--eg-preview-scale') || '1');
         assert.equal(panel.classList.contains('is-custom-size'), true, '缩放后浮窗应进入自定义尺寸态');
-        assert.ok(afterResize.width >= beforeResize.width + 50, `拖动右下角应增大浮窗宽度：${beforeResize.width} -> ${afterResize.width}`);
-        assert.ok(afterResize.height >= beforeResize.height + 40, `拖动右下角应增大浮窗高度：${beforeResize.height} -> ${afterResize.height}`);
+        assert.ok(afterResize.width >= beforeResize.width + 100, `拖动右下角应增大浮窗宽度：${beforeResize.width} -> ${afterResize.width}`);
+        assert.ok(afterResize.height >= beforeResize.height + 80, `拖动右下角应增大浮窗高度：${beforeResize.height} -> ${afterResize.height}`);
+        assert.ok(afterCircle.width > beforeCircle.width * 1.15, `放大浮窗后小图圆点应同步等比放大：${beforeCircle.width} -> ${afterCircle.width}`);
+        assert.ok(scaleVar > 1.1, `放大浮窗后 UI 字体缩放变量应同步增大：--eg-preview-scale=${scaleVar}`);
         handleSe.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
         assert.equal(panel.classList.contains('is-custom-size'), false, '双击缩放手柄应恢复自适应默认尺寸');
+        assert.ok(Number.parseFloat(panel.style.getPropertyValue('--eg-preview-scale') || '1') <= 1.02, '双击复位后字体缩放应回到默认比例');
 
         // Escape 键应关闭浮窗
         panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -244,6 +251,20 @@ export async function previewVisualStyleSetting(plugin) {
             const lazyFont = Array.isArray(lazyStyle.fontFamily) ? lazyStyle.fontFamily.join(', ') : String(lazyStyle.fontFamily);
             assert.ok(lazyFont.includes('LXGW WenKai Test'), '惰性创建 text 的节点也必须完成字体包装');
             assert.ok((lazyStyle.padding || 0) >= 6, '惰性节点样式同样应包含防裁切内边距');
+
+            // 模拟 setData 重建全部 GraphNode（例如保留分支或切深度）后，所有新节点均不得退回默认无衬线字体
+            leaf.view.renderer.setData(leaf.view.engine.getData?.() ?? {
+                nodes: Object.fromEntries(leaf.view.renderer.nodes.map(n => [n.id, { type: n.type, links: Object.fromEntries(Object.keys(n.forward || {}).map(k => [k, true])) }])),
+                numLinks: leaf.view.renderer.links.length,
+            });
+            await waitFor(() => leaf.view.renderer.nodes.every(n => n.text), '重建后的节点文本应就绪');
+            for (const rebuiltNode of leaf.view.renderer.nodes) {
+                const ext = instance.nodesSet.extendedElementsMap.get(rebuiltNode.id);
+                assert.equal(ext?.coreElement, rebuiltNode, `setData 重建后不得残留旧 coreElement 引用：${rebuiltNode.id}`);
+                const rebuiltFont = String(rebuiltNode.text?.style?.fontFamily ?? '');
+                assert.ok(rebuiltFont.includes('LXGW WenKai Test'), `setData 重建后节点实际文本字体必须仍为 Obsidian 字体：${rebuiltNode.id} -> ${rebuiltFont}`);
+                assert.ok((rebuiltNode.text?.style?.padding || 0) >= 6, `setData 重建后节点文本应保留防裁切内边距：${rebuiltNode.id}`);
+            }
 
             const layer = leaf.view.renderer.hanger.children.find(c => c.name === 'eg-branch-layer');
             const ghostLabel = layer.children.flatMap(g => g.children.filter(c => c.text))[0];

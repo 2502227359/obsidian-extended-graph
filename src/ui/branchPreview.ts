@@ -190,29 +190,23 @@ export class BranchPreviewView extends Component {
     private onPanelResized(): void {
         if (!this.root || !this.branch || this.root.hidden) return;
         this.titleWidth = 0;
-        this.updateTitleOverflow();
         if (!this.layoutManager.hasCustomSize) {
             this.placementKey = "";
             this.positionPanel();
         }
-        if (this.activeViewMode() === "map") {
-            const currentW = Math.max(260, Math.round(this.root.clientWidth || DEFAULT_SVG_WIDTH));
-            if (Math.abs(currentW - this.svgWidth) >= 20) {
-                this.svgWidth = currentW;
-                this.rerenderSvgOnly();
-            }
-        }
+        this.updateScaleFactor();
+        this.updateTitleOverflow();
     }
 
-    private rerenderSvgOnly(): void {
-        if (!this.svg || !this.branch) return;
-        const parent = this.svg.parentElement;
-        if (!parent) return;
-        const nextSvg = this.createSvg();
-        parent.replaceChild(nextSvg, this.svg);
-        this.svg = nextSvg;
-        this.renderSvgNodes();
-        this.applyHighlightDom();
+    private updateScaleFactor(width?: number): void {
+        if (!this.root) return;
+        if (!this.layoutManager.hasCustomSize) {
+            this.root.style.setProperty("--eg-preview-scale", "1");
+            return;
+        }
+        const currentW = width ?? (this.root.clientWidth || Number.parseFloat(this.root.style.width) || 344);
+        const scale = Math.max(0.92, Math.min(1.42, currentW / 344));
+        this.root.style.setProperty("--eg-preview-scale", scale.toFixed(3));
     }
 
     private ensureRoot(): void {
@@ -267,7 +261,7 @@ export class BranchPreviewView extends Component {
         const mode = this.activeViewMode();
         const style = this.visualStyle();
         const neighborCount = Math.max(0, this.branch.nodes.length - 1);
-        this.svgWidth = Math.max(260, Math.round((this.root.clientWidth || Number.parseFloat(this.root.style.width) || DEFAULT_SVG_WIDTH)));
+        this.svgWidth = DEFAULT_SVG_WIDTH;
 
         this.root.hidden = false;
         this.root.dataset.anchor = this.branch.anchor;
@@ -425,6 +419,7 @@ export class BranchPreviewView extends Component {
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         svg.classList.add("eg-branch-preview-svg");
         svg.setAttribute("viewBox", `0 0 ${this.svgWidth} 160`);
+        svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
         svg.setAttribute("role", "img");
         svg.setAttribute("aria-label", "局部关联图");
         const defs = document.createElementNS(svg.namespaceURI, "defs");
@@ -1124,10 +1119,7 @@ export class BranchPreviewView extends Component {
         this.root.style.left = `${Math.max(12, Math.min(bounds.width - appliedWidth - 12, left))}px`;
         this.root.style.top = `${Math.max(12, Math.min(bounds.height - height - 12, 52))}px`;
         this.layoutManager.restorePosition();
-        if (this.activeViewMode() === "map" && Math.abs(appliedWidth - this.svgWidth) >= 20) {
-            this.svgWidth = Math.max(260, Math.round(appliedWidth));
-            this.rerenderSvgOnly();
-        }
+        this.updateScaleFactor(appliedWidth);
         this.placementKey = key;
     }
 

@@ -92,7 +92,7 @@ export class PreviewLayout extends Component {
     resetSize(): void {
         this.customSize = undefined;
         if (!this.root) return;
-        this.root.classList.remove("is-custom-size");
+        this.root.classList.remove("is-custom-size", "has-custom-height");
         this.root.style.removeProperty("height");
         this.onSizeChange?.();
     }
@@ -101,15 +101,16 @@ export class PreviewLayout extends Component {
         if (!this.root || !this.customSize) return false;
         const width = Math.max(Math.min(MIN_WIDTH, maxAvailableWidth), Math.min(this.customSize.width, MAX_WIDTH, maxAvailableWidth));
         this.root.style.width = `${Math.round(width)}px`;
+        this.root.classList.add("is-custom-size");
         if (this.customSize.height !== undefined) {
             const top = Number.parseFloat(this.root.style.top) || 52;
             const maxH = Math.max(MIN_HEIGHT, bounds.height - top - 12);
             const height = Math.max(MIN_HEIGHT, Math.min(this.customSize.height, maxH));
             this.root.style.height = `${Math.round(height)}px`;
-            this.root.classList.add("is-custom-size");
+            this.root.classList.add("has-custom-height");
         } else {
             this.root.style.removeProperty("height");
-            this.root.classList.remove("is-custom-size");
+            this.root.classList.remove("has-custom-height");
         }
         return true;
     }
@@ -138,7 +139,10 @@ export class PreviewLayout extends Component {
 
         const maxW = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, bounds.width - 24));
         if (edge.includes("e")) {
-            width = Math.max(MIN_WIDTH, Math.min(maxW, bounds.width - left - 12, origin.width + dx));
+            width = Math.max(MIN_WIDTH, Math.min(maxW, origin.width + dx));
+            if (left + width > bounds.width - 12) {
+                left = Math.max(12, bounds.width - 12 - width);
+            }
         }
         if (edge.includes("w")) {
             const right = origin.left + origin.width;
@@ -155,9 +159,12 @@ export class PreviewLayout extends Component {
 
         this.root.style.left = `${Math.round(left)}px`;
         this.root.style.width = `${Math.round(width)}px`;
+        this.root.classList.add("is-custom-size");
         if (height !== undefined) {
             this.root.style.height = `${Math.round(height)}px`;
-            this.root.classList.add("is-custom-size");
+            this.root.classList.add("has-custom-height");
+        } else {
+            this.root.classList.remove("has-custom-height");
         }
         this.position = { x: left, y: origin.top };
         this.customSize = { width, height };

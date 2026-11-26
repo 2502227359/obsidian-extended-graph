@@ -11,7 +11,13 @@
 
 ## 二、本次变更影响范围
 
-- 本轮修复 2.8.3 三项交互与渲染体验问题，版本升级 `2.8.4`，作者保持 `coolmochi`（同步更新 `package.json`、`package-lock.json`、`manifest.json`、`versions.json`）：
+- 本轮完成 `2.8.5` 根因修复并定位第三方插件卡顿元凶，版本升级 `2.8.5`，作者保持 `coolmochi`（同步更新 `package.json`、`package-lock.json`、`manifest.json`、`versions.json`）：
+  1. **根治 `setData` 重建节点后主图字体退回默认无衬线的问题**：定位到 `CMBK` 中 19/20 节点失效是因为 [graphEventsDispatcher.ts](src/graph/graphEventsDispatcher.ts) 在 `renderer.setData()` 同步创建新 `GraphNode` 并加入舞台之后才调用 `invalidateStageLookups()`，导致 `onChildAddedToStage` 查表命中旧缓存而漏掉 `setCoreElement(node)`；同时 [extendedGraphText.ts](src/graph/extendedElements/extendedGraphText.ts) 在 `node.text` 触发 `destroyed` 时调用了 `unload()` 把 `getTextStyle` 还原为默认函数。现改为 `setData` 前后双重失效查找表并主动同步全部存活节点的 `coreElement`／字体，查表未命中时按真实 `renderer.nodes` 兜底回填，`text` 销毁仅清理文本实例监听而不剥离字体包装，且 `updateTextStyle()` 立即回写现有 `text.style` 并触发重绘。
+  2. **修复浮窗拉大时内部小图与字体不随窗口等比放大的问题**：[branchPreview.ts](src/ui/branchPreview.ts) 保持小图规范 `viewBox` 宽度（`340`）配 `preserveAspectRatio="xMidYMid meet"`，使节点圆点、光晕、连线箭头与外置标签随浮窗尺寸整体等比矢量放大；同步输出 `--eg-preview-scale`（`0.92..1.42`）驱动标题、列表与按钮字号随卡片宽度平滑缩放；[previewLayout.ts](src/ui/previewLayout.ts) 区分 `.is-custom-size` 与 `.has-custom-height`，并在默认靠右位置拖拉右下角手柄时自动向左腾出空间，双击手柄一键复位。
+  3. **定位主图左键平移 1–3 秒卡顿的真实元凶**：在 [branchExplorer.ts](src/graph/branchExplorer.ts) 为空闲态 `onCanvasDown` 增加短路返回；通过 V8 CPU Profiler 对 `CMBK` 真实 `mouseDown` 采样（`wallMs: 3790.1ms`）查明，Obsidian 原生抓手按下时执行 `document.body.addClass("is-grabbing")` 后，`CMBK` 中第三方插件 `contribution-graph-local` 的 4 处 `themeObserver`（监听 `document.body` 的 `class` 变化却未判断暗亮主题是否改变）会同步重绘整个“学习时间轴” DOM（`renderSegmentSelect` / `insertBefore` 占绝大多数样本），阻塞主线程约 3.2–3.8 秒；已向用户报告定位证据并保持未越权修改该第三方插件。
+- 本轮验证：新增 `setData` 重建全部 `GraphNode` 后的 `coreElement` 一致性／`node.text.style.fontFamily`／`padding >= 6` 断言，以及浮窗拖拽后小图圆点等比放大（`> 1.15x`）与 `--eg-preview-scale` 缩放／双击复位断言；11 项相关回归与心衰真实样本探索全绿；`npm run test:smoke` 正式构建与启停／图例／设置验收通过；CMBK 无损重载 `2.8.5`（`author: "coolmochi"`），全部 20 个节点 `staleCore: []`、`missingFnFont: []`、`missingTextFont: []`、`missingPad: []`，12 项保护文件哈希零变化，错误日志零新增。正式包备份在 `.test-results/releases/2.8.5`。
+
+- 上一轮修复 2.8.3 三项交互与渲染体验问题，版本升级 `2.8.4`，作者保持 `coolmochi`（同步更新 `package.json`、`package-lock.json`、`manifest.json`、`versions.json`）：
   1. **修复高倍放大下临时节点文字放大模糊**：[previewLayer.ts](src/graph/previewLayer.ts) 引入 `visualScale()` 跟随 Obsidian 正式节点的 `renderer.nodeScale` 缩放临时节点圆点、标签字号、偏移、光晕、边宽与箭头，并新增 `targetLabelResolution()` 按 `scale * visualScale * devicePixelRatio` 动态提升 Pixi `Text.resolution`（上限 6），高倍放大下保持清晰锐利且比例与正式节点一致。
   2. **支持悬浮预览卡片自由调节大小**：[previewLayout.ts](src/ui/previewLayout.ts) 与 [branchPreview.ts](src/ui/branchPreview.ts) 新增左/右/下边缘及左下/右下边角缩放手柄（`.eg-branch-preview-resize`），支持实时拖拽调节宽高、自动避让关联位置面板并在当前视图记忆尺寸、小图随宽度自适应重排 `viewBox` 与外置标签字数上限、双击缩放手柄一键复位；[styles.css](styles.css) 补充极简边角提示与 `.is-custom-size` 展开高度样式。
   3. **消除主图左键拖拽平移 1–2 秒卡顿**：[previewLayer.ts](src/graph/previewLayer.ts) 将临时标签与边设为 `eventMode = "none"`，将 `hitNode()` 由整组大包围盒改为精确圆心半径距离判定，避免空白画布 `pointerdown` 被大字标签包围盒吞掉，并增加 `lastRenderKey` 脏检查跳过重复重绘；[branchExplorer.ts](src/graph/branchExplorer.ts) 在无预览空闲帧直接短路返回；[branchPreview.ts](src/ui/branchPreview.ts) 改用 `ResizeObserver` 消除每帧同步布局回流；[styles.css](styles.css) 将 `backdrop-filter` 由 `blur(22px)` 轻量化为 `blur(12px)` 降低 WebGL 叠加合成开销。
@@ -91,4 +97,4 @@
 
 ## 四、下次最该做的事
 
-在 CMBK 实机核验 2.8.4 的高倍放大临时节点清晰度、浮窗自由拖拽缩放及主图左键即时平移手感；两项历史生命周期问题继续延期。
+等待用户确认是否需要一并修复 `CMBK` 中 `contribution-graph-local` 监听 `body.class` 导致的 3 秒拖图阻塞，并在 `CMBK` 核验 2.8.5 的字体持久性与浮窗等比缩放效果；两项历史生命周期问题继续延期。

@@ -345,10 +345,21 @@ export class GraphEventsDispatcher extends Component {
                     const data = updateData(args[0] as GraphData);
                     if (data) {
                         args[0] = data;
+                        // setData 内部会同步销毁旧节点并创建新 GraphNode 加入舞台，必须先失效旧查找表
+                        invalidateStageLookups();
                         const res = Reflect.apply(target, thisArg, args);
 
                         // renderer.nodes/links were rebuilt by the core: drop the stage lookups
                         invalidateStageLookups();
+                        for (const node of instances.renderer.nodes) {
+                            const extendedNode = instances.nodesSet.extendedElementsMap.get(node.id);
+                            if (!extendedNode) continue;
+                            if (extendedNode.coreElement !== node) {
+                                extendedNode.setCoreElement(node);
+                            } else {
+                                extendedNode.extendedText.updateTextStyle();
+                            }
+                        }
 
                         // Recompute the graphology
                         instances.graphologyGraph?.buildGraphology();
@@ -642,6 +653,15 @@ export class GraphEventsDispatcher extends Component {
         this.linkByDisplayObject = undefined;
     }
 
+    private findNodeByDisplayObject(child: DisplayObject): GraphNode | undefined {
+        const lookup = this.getNodeLookup();
+        const cached = lookup.get(child);
+        if (cached) return cached;
+        const found = this.instances.renderer.nodes.find(node => node.circle === child || node.text === child);
+        if (found) lookup.set(child, found);
+        return found;
+    }
+
     /**
      * Called when a child is added to the stage by the engine.
      */
@@ -649,7 +669,7 @@ export class GraphEventsDispatcher extends Component {
         // 临时层可能在核心新节点完成绘制前加入，不得提前建立核心图形查找缓存。
         if (!this.listenStage || child.name === "eg-branch-layer") return;
 
-        const node = this.getNodeLookup().get(child);
+        const node = this.findNodeByDisplayObject(child);
         if (node) {
             if (ExtendedGraphInstances.graphsManager.lifecycleManager.isNodeLimitExceededForView(this.instances.view)) {
                 this.listenStage = false;
@@ -711,11 +731,12 @@ export class GraphEventsDispatcher extends Component {
         }
 
         if ("text" in child) {
-            const node = this.getNodeLookup().get(child);
+            const node = this.findNodeByDisplayObject(child);
             if (node) {
                 const extendedNode = this.instances.nodesSet.extendedElementsMap.get(node.id);
                 if (extendedNode) {
-                    extendedNode.extendedText.init();
+                    if (extendedNode.coreElement !== node) extendedNode.setCoreElement(node);
+                    else extendedNode.extendedText.init();
                 }
             }
         }

@@ -502,6 +502,7 @@ export class BranchExplorer extends Component {
 
     private onCanvasDown(event: PointerEvent): void {
         if (!this.enabled) return;
+        if (!this.branch && !this.alpha && !this.fadeTo && !this.enterTimer && !this.noteMode) return;
         if (this.preview.hitCoreNode(event)) { this.clearPreview(); return; }
         const hit = this.preview.hitNode(event);
         const edge = hit?.edge ?? (event.button === 2 ? this.preview.hitEdge(event) : undefined);

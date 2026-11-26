@@ -42,9 +42,21 @@ export class ExtendedGraphText {
 
     init() {
         this.modifyCoreElement();
-        this.coreElement.text?.addListener('destroyed', () => {
-            this.unload();
+        const text = this.coreElement.text;
+        text?.once('destroyed', () => {
+            if (this.coreElement.text === text) {
+                this.onTextDestroyed();
+            }
         });
+    }
+
+    private onTextDestroyed(): void {
+        this.restoreTextPositionCallback();
+        if (this.hasChangedText) {
+            this.coreElement.circle?.removeListener('mouseenter', this.onMouseEnter);
+            this.coreElement.circle?.removeListener('mouseleave', this.onMouseLeave);
+            this.hasChangedText = false;
+        }
     }
 
     modifyCoreElement() {
@@ -131,11 +143,19 @@ export class ExtendedGraphText {
             return coreStyle;
         }
         this.coreElement.fontDirty = true;
+        if (this.coreElement.text && !this.coreElement.text.destroyed) {
+            this.coreElement.text.style = this.coreElement.getTextStyle();
+        }
+        this.instances.renderer.changed();
     }
 
     private restoreTextStyle(): void {
         this.coreElement.getTextStyle = this.coreGetTextStyle;
         this.coreElement.fontDirty = true;
+        if (this.coreElement.text && !this.coreElement.text.destroyed) {
+            this.coreElement.text.style = this.coreElement.getTextStyle();
+        }
+        this.instances.renderer.changed();
     }
 
 
