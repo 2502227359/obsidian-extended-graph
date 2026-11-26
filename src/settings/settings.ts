@@ -140,6 +140,7 @@ export interface ExtendedGraphSettings {
     }
 
     // Display settings
+    useObsidianFont: boolean;
     fadeOnDisable: boolean;
     borderUnresolved: number | string;
     spreadArcs: boolean;
@@ -378,6 +379,7 @@ export const DEFAULT_SETTINGS: ExtendedGraphSettings = {
     },
 
     // Display settings
+    useObsidianFont: true,
     fadeOnDisable: false,
     borderUnresolved: '',
     spreadArcs: false,

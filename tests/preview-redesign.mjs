@@ -65,10 +65,13 @@ export async function previewDualViewAndAutoList(plugin) {
             '重设计样本链接应完成索引',
         );
 
-        // 验证常规节点默认小图、标签外置不压圆圈、无中心重复文字
+        // 验证常规节点默认小图、自适应包围盒无大片死白、标签外置不压圆圈、无中心重复文字
         smallLeaf = await openLocal(plugin, rootA.path, anchorA.path);
         const panel = await hoverNode(smallLeaf, anchorA.path);
         assert.equal(panel.dataset.viewMode, 'map', '≤ 8 个关联默认应显示关系小图');
+        const svg = panel.querySelector('.eg-branch-preview-svg');
+        const vbParts = svg.getAttribute('viewBox').split(/\s+/).map(Number);
+        assert.ok(vbParts[3] < 210, `小图应按节点实际范围自适应裁切高度，不应保留固定大片空白：viewBox=${svg.getAttribute('viewBox')}`);
         const anchorGroup = panel.querySelector(`g.eg-branch-preview-node.is-anchor[data-path="${CSS.escape(anchorA.path)}"]`);
         assert.ok(anchorGroup, '小图应包含中心节点');
         assert.equal(anchorGroup.querySelector('text'), null, '中心节点不应再绘制重复遮挡文字');
@@ -158,6 +161,35 @@ export async function previewVisualStyleSetting(plugin) {
         settings.hoverBranchVisualStyle = 'dashed';
         ExtendedGraphInstances.graphsManager.allInstances.get(leaf.id).graphEventsDispatcher.branches.onCSSChange();
         assert.equal(panel.dataset.visualStyle, 'dashed', '切换为虚线样式后浮窗应即时更新');
+
+        // 验证图谱节点跟随 Obsidian 字体开关（默认开启，并支持实时关闭恢复）
+        const originalFontSetting = settings.useObsidianFont;
+        const prevCssFont = document.body.style.getPropertyValue('--font-interface');
+        try {
+            assert.equal(settings.useObsidianFont, true, '图谱节点跟随 Obsidian 字体应默认开启');
+            document.body.style.setProperty('--font-interface', '"LXGW WenKai Test", sans-serif');
+            const instance = ExtendedGraphInstances.graphsManager.allInstances.get(leaf.id);
+            for (const node of instance.nodesSet.extendedElementsMap.values()) node.extendedText.updateTextStyle();
+            instance.graphEventsDispatcher.branches.onCSSChange();
+            const coreNode = leaf.view.renderer.nodes.find(n => n.id === anchor.path);
+            const coreStyle = coreNode.getTextStyle();
+            const coreFont = Array.isArray(coreStyle.fontFamily) ? coreStyle.fontFamily.join(', ') : String(coreStyle.fontFamily);
+            assert.ok(coreFont.includes('LXGW WenKai Test'), `主图节点应使用 Obsidian 界面字体：${coreFont}`);
+            const layer = leaf.view.renderer.hanger.children.find(c => c.name === 'eg-branch-layer');
+            const ghostLabel = layer.children.flatMap(g => g.children.filter(c => c.text))[0];
+            assert.ok(String(ghostLabel.style.fontFamily).includes('LXGW WenKai Test'), '主图临时节点也应使用 Obsidian 界面字体');
+
+            settings.useObsidianFont = false;
+            for (const node of instance.nodesSet.extendedElementsMap.values()) node.extendedText.updateTextStyle();
+            instance.graphEventsDispatcher.branches.onCSSChange();
+            const restoredStyle = coreNode.getTextStyle();
+            const restoredFont = Array.isArray(restoredStyle.fontFamily) ? restoredStyle.fontFamily.join(', ') : String(restoredStyle.fontFamily);
+            assert.equal(restoredFont.includes('LXGW WenKai Test'), false, '关闭字体跟随开关后应恢复默认字体');
+        } finally {
+            settings.useObsidianFont = originalFontSetting;
+            if (prevCssFont) document.body.style.setProperty('--font-interface', prevCssFont);
+            else document.body.style.removeProperty('--font-interface');
+        }
     } finally {
         settings.hoverBranchVisualStyle = original;
         leaf?.detach();

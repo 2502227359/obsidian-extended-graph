@@ -11,7 +11,14 @@
 
 ## 二、本次变更影响范围
 
-- 本轮重构悬浮关联浮窗与主图临时层的 UI 与前端交互，版本升级 `2.8.1`，作者统一更新为 `coolmochi`（同步更新 `package.json`、`package-lock.json`、`manifest.json`、`versions.json`）。
+- 本轮针对 CMBK 实景反馈完成三项精修，版本升级 `2.8.2`，作者保持 `coolmochi`（同步更新 `package.json`、`package-lock.json`、`manifest.json`、`versions.json`）：
+  1. **消除浮窗小图空白**：[branchPreview.ts](src/ui/branchPreview.ts) 改为实时计算节点与外置标签的实际垂直包围盒，动态裁切 SVG `viewBox` 并同步 `aspect-ratio`，彻底解决少节点时上下大片死白。
+  2. **图谱节点跟随 Obsidian 字体**：在「显示」设置新增 `useObsidianFont` 开关（默认开启），[extendedGraphText.ts](src/graph/extendedElements/extendedGraphText.ts) 与 [previewLayer.ts](src/graph/previewLayer.ts) 统一读取 `--font-interface`（如 CMBK 中的 `霞鹜文楷等宽`），切换后实时生效且关闭可即时恢复默认字体。
+  3. **Apple 极简风 UI 与实心圆点重设计**：面板改为通透毛玻璃浮层、去多余“关联预览”横条/硬分割线/默认灰底按钮与底栏说明字，标题直为主角配 Apple 药丸切换器与无框 `×`；小图与主图临时层统一采用饱满实心圆点 + 单层柔光晕（无靶心抠白点、连线留呼吸间隙、已有节点高亮外扩避开彩色分类弧）。
+- 本轮验证：17 项悬浮关联、字体跟随、自适应高度、布局、标题及视图隔离回归全绿；心衰真实样本双处预览探索通过；`npm run test:smoke` 正式构建与启停／图例／设置验收通过；深色实机截图复核无死白与无重叠。
+- 本轮部署：CMBK 已无损重载 `2.8.2`（`author: "coolmochi"`），保留原已打开局部图谱与悬浮关联开启状态，运行时确认主图节点已应用 `霞鹜文楷等宽`；3 个正式文件与源码 SHA-256 一致，除插件重载自动补全新默认字段到 `data.json` 外其余 11 项保护文件哈希零变化，`dev:errors` 无新增错误。正式包备份在忽略目录 `.test-results/releases/2.8.2`。
+
+- 上一轮重构悬浮关联浮窗与主图临时层的 UI 与前端交互，版本升级 `2.8.1`，作者统一更新为 `coolmochi`（同步更新 `package.json`、`package-lock.json`、`manifest.json`、`versions.json`）。
 - 浮窗升级为「重构迷你小图 ↔ 结构化关联列表」双视图：关联数 ≤ 8 默认展示外置放射标签小图，> 8 自动切为结构化关联列表（支持顶栏一键切换并在当前视图记住偏好）；修复 `<tspan dy="0">` 导致的文字压圆圈问题，去掉中心重复标题与固定 3 行空洞留白，新增条件面包屑、目录路径、方向筛选胶囊、列表行引用／深入快捷按钮、顶栏拖动手柄与收起按钮（含 `Esc` 关闭）。
 - 主图临时层升级为贴近正式节点比例的双层设计、背离主图质心的外向扇区排布、双向平行边及与浮窗的双向联动高亮；并在「局部图谱」设置项新增 `hoverBranchVisualStyle`（默认 `tone` 颜色深浅，可选 `dashed` 虚线样式，切换后实时生效）。
 - 本轮摸到的文件：`src/ui/branchPreview.ts`、`src/graph/previewLayer.ts`、`src/graph/branchExplorer.ts`、`src/ui/previewLayout.ts`、`src/settings/settings.ts`、`src/settings/settingLocalGraph.ts`、`styles.css`、`i18n/zh.json`、`i18n/en.json`、`tests/preview-redesign.mjs`、`tests/regressions.mjs` 及四处版本文件；新增非破坏性配置项 `hoverBranchVisualStyle`（默认值 `'tone'` 自动补全，无旧配置迁移风险）。
@@ -73,4 +80,4 @@
 
 ## 四、下次最该做的事
 
-在 CMBK 试用 2.8.1 的双视图悬浮关联浮窗（可在「局部图谱」设置切换颜色深浅／虚线样式）。两项历史生命周期问题继续延期。
+在 CMBK 试用 2.8.2 的 Apple 极简浮窗、实心圆点样式与主图霞鹜文楷字体跟随效果（可在「显示」设置开关字体跟随，或在「局部图谱」切换颜色深浅／虚线样式）；如有细节微调需求继续迭代。两项历史生命周期问题继续延期。

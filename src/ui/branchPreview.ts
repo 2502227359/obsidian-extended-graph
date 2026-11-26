@@ -27,11 +27,10 @@ type NodeDirection = "both" | "out" | "in" | "other";
 
 const AUTO_LIST_THRESHOLD = 8;
 const SVG_WIDTH = 340;
-const SVG_HEIGHT = 244;
 const SVG_CX = 170;
-const SVG_CY = 122;
+const SVG_CY = 120;
 
-/** 与主图临时层共享数据的局部关系浮窗（支持重构小图与结构化列表双视图）。 */
+/** 与主图临时层共享数据的局部关系浮窗（Apple 极简风双视图 + 自适应包围盒小图）。 */
 export class BranchPreviewView extends Component {
     private readonly layer: PreviewLayer;
     private readonly layoutManager: PreviewLayout;
@@ -228,9 +227,7 @@ export class BranchPreviewView extends Component {
         this.root.dataset.visualStyle = style;
         this.root.classList.toggle("is-dense", neighborCount > AUTO_LIST_THRESHOLD);
 
-        this.renderHeader(mode);
-        this.renderTrail();
-        this.renderTitle();
+        this.renderUnifiedHeader(mode);
 
         const body = this.root.createDiv({ cls: "eg-branch-preview-body" });
         if (mode === "map") {
@@ -240,40 +237,69 @@ export class BranchPreviewView extends Component {
             if (neighborCount > AUTO_LIST_THRESHOLD) {
                 const tip = body.createDiv({ cls: "eg-branch-preview-dense-tip" });
                 tip.createSpan({ text: `当前共 ${neighborCount} 个关联，` });
-                const btn = tip.createEl("button", { cls: "eg-branch-preview-link-btn", text: "切换列表查看更清晰", attr: { type: "button" } });
+                const btn = tip.createEl("button", { cls: "eg-branch-preview-link-btn", text: "切换列表查看", attr: { type: "button" } });
                 btn.addEventListener("click", () => this.switchViewMode("list"));
             }
         } else {
             this.renderListView(body);
         }
 
-        this.renderControls(mode);
+        this.renderControls();
         this.applyHighlightDom();
     }
 
-    private renderHeader(mode: ViewMode): void {
-        if (!this.root) return;
+    /** 一体化极简顶区：隐形可拖动，标题直为主角，去除多余标题栏与硬分割线。 */
+    private renderUnifiedHeader(mode: ViewMode): void {
+        if (!this.root || !this.branch) return;
         const header = this.root.createDiv({ cls: "eg-branch-preview-header" });
         header.addEventListener("pointerdown", event => this.layoutManager.startDrag(event));
 
-        const left = header.createDiv({ cls: "eg-branch-preview-header-left" });
-        left.appendChild(this.createGripIcon());
-        left.createEl("strong", { text: "关联预览" });
-        left.createDiv({ cls: "eg-branch-preview-count", text: this.countText() });
+        this.renderTrail(header);
 
-        const right = header.createDiv({ cls: "eg-branch-preview-header-right" });
+        const topRow = header.createDiv({ cls: "eg-branch-preview-top-row" });
+
+        // 左侧：笔记完整标题 + 目录/数量副标题
+        const title = topRow.createDiv({ cls: "eg-branch-preview-title" });
+        const parsed = pathParse(this.branch.anchor);
+        this.name = title.createDiv({ cls: "eg-branch-preview-name", text: parsed.basename });
+        this.name.title = this.branch.anchor;
+        this.name.classList.toggle("is-expanded", this.titleExpanded);
+
+        const meta = title.createDiv({ cls: "eg-branch-preview-title-meta" });
+        const folderText = this.formatFolder(this.branch.anchor);
+        const subText = folderText ? `${folderText} · ${this.countText()}` : this.countText();
+        const subEl = meta.createDiv({ cls: "eg-branch-preview-subtitle", text: subText });
+        subEl.title = subText;
+
+        this.titleToggle = meta.createEl("button", {
+            cls: "eg-branch-preview-title-toggle", text: this.titleExpanded ? "收起全文" : "展开全文",
+            attr: { type: "button", "aria-expanded": String(this.titleExpanded) },
+        });
+        this.titleToggle.hidden = true;
+        this.titleWidth = 0;
+        this.titleToggle.addEventListener("click", () => {
+            this.titleExpanded = !this.titleExpanded;
+            this.name!.classList.toggle("is-expanded", this.titleExpanded);
+            this.titleToggle!.setAttribute("aria-expanded", String(this.titleExpanded));
+            this.titleToggle!.setText(this.titleExpanded ? "收起全文" : "展开全文");
+            this.titleWidth = 0;
+            this.instances.renderer.changed();
+        });
+
+        // 右侧：Apple 药丸 Segmented Control + 极简无框关闭
+        const right = topRow.createDiv({ cls: "eg-branch-preview-header-right" });
         const switcher = right.createDiv({ cls: "eg-branch-preview-view-switch", attr: { role: "group", "aria-label": "切换预览视图" } });
 
         const mapBtn = switcher.createEl("button", {
             cls: `eg-branch-preview-view-btn${mode === "map" ? " is-active" : ""}`,
-            attr: { type: "button", "data-view": "map", "aria-label": "关系小图", "aria-pressed": String(mode === "map"), title: "关系小图" },
+            attr: { type: "button", "data-view": "map", "aria-label": "关系小图", "aria-pressed": String(mode === "map"), title: "关系小图（悬停自动下钻）" },
         });
         mapBtn.appendChild(this.createMapIcon());
         mapBtn.addEventListener("click", () => this.switchViewMode("map"));
 
         const listBtn = switcher.createEl("button", {
             cls: `eg-branch-preview-view-btn${mode === "list" ? " is-active" : ""}`,
-            attr: { type: "button", "data-view": "list", "aria-label": "关联列表", "aria-pressed": String(mode === "list"), title: "关联列表" },
+            attr: { type: "button", "data-view": "list", "aria-label": "关联列表", "aria-pressed": String(mode === "list"), title: "关联列表（点击深入下钻）" },
         });
         listBtn.appendChild(this.createListIcon());
         listBtn.addEventListener("click", () => this.switchViewMode("list"));
@@ -293,11 +319,11 @@ export class BranchPreviewView extends Component {
         this.instances.renderer.changed();
     }
 
-    private renderTrail(): void {
-        if (!this.root || !this.branch) return;
+    private renderTrail(parent: HTMLElement): void {
+        if (!this.branch) return;
         const paths = this.trail.filter(path => path !== this.branch!.anchor);
         if (!paths.length) return;
-        const trailEl = this.root.createDiv({ cls: "eg-branch-preview-trail", attr: { "aria-label": "探索路径，点击返回祖先" } });
+        const trailEl = parent.createDiv({ cls: "eg-branch-preview-trail", attr: { "aria-label": "探索路径，点击返回祖先" } });
         paths.forEach((path, index) => {
             if (index > 0) trailEl.createSpan({ cls: "eg-branch-preview-trail-sep", text: "›" });
             const button = trailEl.createEl("button", { cls: "eg-branch-preview-trail-path", text: this.displayName(path, 14) });
@@ -310,36 +336,7 @@ export class BranchPreviewView extends Component {
                 this.callbacks.enter(path, event, "mini");
             });
         });
-        trailEl.createSpan({ cls: "eg-branch-preview-trail-sep", text: "› 当前" });
-    }
-
-    private renderTitle(): void {
-        if (!this.root || !this.branch) return;
-        const parsed = pathParse(this.branch.anchor);
-        const title = this.root.createDiv({ cls: "eg-branch-preview-title" });
-        this.name = title.createDiv({ cls: "eg-branch-preview-name", text: parsed.basename });
-        this.name.title = this.branch.anchor;
-        this.name.classList.toggle("is-expanded", this.titleExpanded);
-
-        const meta = title.createDiv({ cls: "eg-branch-preview-title-meta" });
-        const folderText = this.formatFolder(this.branch.anchor);
-        const folder = meta.createDiv({ cls: "eg-branch-preview-folder", text: folderText });
-        folder.title = folderText;
-
-        this.titleToggle = meta.createEl("button", {
-            cls: "eg-branch-preview-title-toggle", text: this.titleExpanded ? "收起全文" : "展开全文",
-            attr: { type: "button", "aria-expanded": String(this.titleExpanded) },
-        });
-        this.titleToggle.hidden = true;
-        this.titleWidth = 0;
-        this.titleToggle.addEventListener("click", () => {
-            this.titleExpanded = !this.titleExpanded;
-            this.name!.classList.toggle("is-expanded", this.titleExpanded);
-            this.titleToggle!.setAttribute("aria-expanded", String(this.titleExpanded));
-            this.titleToggle!.setText(this.titleExpanded ? "收起全文" : "展开全文");
-            this.titleWidth = 0;
-            this.instances.renderer.changed();
-        });
+        trailEl.createSpan({ cls: "eg-branch-preview-trail-sep", text: "›" });
     }
 
     private updateTitleOverflow(): void {
@@ -351,7 +348,7 @@ export class BranchPreviewView extends Component {
     private createSvg(): SVGSVGElement {
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         svg.classList.add("eg-branch-preview-svg");
-        svg.setAttribute("viewBox", `0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`);
+        svg.setAttribute("viewBox", `0 0 ${SVG_WIDTH} 160`);
         svg.setAttribute("role", "img");
         svg.setAttribute("aria-label", "局部关联图");
         const defs = document.createElementNS(svg.namespaceURI, "defs");
@@ -369,12 +366,12 @@ export class BranchPreviewView extends Component {
         marker.setAttribute("viewBox", "0 0 10 10");
         marker.setAttribute("refX", "9");
         marker.setAttribute("refY", "5");
-        marker.setAttribute("markerWidth", "6");
-        marker.setAttribute("markerHeight", "6");
+        marker.setAttribute("markerWidth", "5.5");
+        marker.setAttribute("markerHeight", "5.5");
         marker.setAttribute("orient", "auto");
         const arrow = document.createElementNS(ns, "path");
         arrow.setAttribute("class", cls);
-        arrow.setAttribute("d", "M 1 1.5 L 9.5 5 L 1 8.5 Z");
+        arrow.setAttribute("d", "M 1.2 1.8 L 9.5 5 L 1.2 8.2 Z");
         marker.appendChild(arrow);
         return marker;
     }
@@ -388,6 +385,10 @@ export class BranchPreviewView extends Component {
         const trailKeys = new Set(this.trailEdges.map(edge => `${edge.source}\u0000${edge.target}`));
         const dense = Math.max(0, paths.length - 1) > AUTO_LIST_THRESHOLD;
         const leafId = this.instances.view.leaf.id;
+
+        // 实时记录所有节点与外置标签的实际垂直范围，自适应裁切 viewBox 消除多余空白
+        let minY = SVG_CY - 16;
+        let maxY = SVG_CY + 16;
 
         for (const edge of allEdges) {
             const source = positions.get(edge.source);
@@ -414,9 +415,10 @@ export class BranchPreviewView extends Component {
             line.setAttribute("marker-end", `url(#${markerId})`);
             line.dataset.defaultMarker = markerId;
 
-            const sourceR = edge.source === this.branch.anchor ? 10 : (dense ? 7 : 8.5);
-            const targetR = edge.target === this.branch.anchor ? 10 : (dense ? 7 : 8.5);
-            this.setClippedLine(line, source, target, sourceR + 2, targetR + 3, isReverse ? 2.4 : 0);
+            const sourceR = edge.source === this.branch.anchor ? 8.5 : (dense ? 6 : 7);
+            const targetR = edge.target === this.branch.anchor ? 8.5 : (dense ? 6 : 7);
+            // 留出 5px 呼吸间隙，线段绝不撞死在圆点上
+            this.setClippedLine(line, source, target, sourceR + 5, targetR + 6, isReverse ? 2.6 : 0);
 
             line.addEventListener("contextmenu", event => {
                 event.preventDefault();
@@ -425,17 +427,29 @@ export class BranchPreviewView extends Component {
             this.svg.appendChild(line);
         }
 
-        // 先画邻居，再画中心锚点保证中心清晰置顶
         for (const path of paths) {
-            if (path !== this.branch.anchor) this.renderSvgNode(path, positions.get(path), dense);
+            if (path === this.branch.anchor) continue;
+            const pos = positions.get(path);
+            if (!pos) continue;
+            const bounds = this.renderSvgNode(path, pos, dense);
+            minY = Math.min(minY, bounds.minY);
+            maxY = Math.max(maxY, bounds.maxY);
         }
         if (positions.has(this.branch.anchor)) {
-            this.renderSvgNode(this.branch.anchor, positions.get(this.branch.anchor), dense);
+            const bounds = this.renderSvgNode(this.branch.anchor, positions.get(this.branch.anchor), dense);
+            minY = Math.min(minY, bounds.minY);
+            maxY = Math.max(maxY, bounds.maxY);
         }
+
+        const padY = 14;
+        const vbTop = Math.floor(minY - padY);
+        const vbHeight = Math.max(92, Math.ceil(maxY - minY + padY * 2));
+        this.svg.setAttribute("viewBox", `0 ${vbTop} ${SVG_WIDTH} ${vbHeight}`);
+        this.svg.style.aspectRatio = `${SVG_WIDTH} / ${vbHeight}`;
     }
 
-    private renderSvgNode(path: string, position: Point | undefined, dense: boolean): void {
-        if (!this.svg || !position || !this.branch) return;
+    private renderSvgNode(path: string, position: Point | undefined, dense: boolean): { minY: number; maxY: number } {
+        if (!this.svg || !position || !this.branch) return { minY: SVG_CY, maxY: SVG_CY };
         const isAnchor = path === this.branch.anchor;
         const isCore = this.isCoreNode(path);
         const dir = this.directionOf(path);
@@ -460,48 +474,61 @@ export class BranchPreviewView extends Component {
         title.textContent = isAnchor ? path : `${this.directionLabel(dir)} · ${path}`;
         group.appendChild(title);
 
+        let minY = position.y - 13;
+        let maxY = position.y + 13;
+
         if (isAnchor) {
+            // 纯粹饱满的主色实心点 + 单层柔光晕（无靶心抠白点）
             const halo = document.createElementNS("http://www.w3.org/2000/svg", "circle");
             halo.classList.add("eg-branch-preview-anchor-halo");
-            halo.setAttribute("r", "15");
+            halo.setAttribute("r", "15.5");
             group.appendChild(halo);
 
             const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
             circle.classList.add("eg-branch-preview-circle");
-            circle.setAttribute("r", "9.5");
+            circle.setAttribute("r", "8.5");
             group.appendChild(circle);
 
-            const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-            dot.classList.add("eg-branch-preview-anchor-dot");
-            dot.setAttribute("r", "3.2");
-            group.appendChild(dot);
+            minY = position.y - 16;
+            maxY = position.y + 16;
         } else {
+            const dotR = dense ? 6 : 7;
+            const haloR = dense ? 10.5 : 12.5;
+
             const halo = document.createElementNS("http://www.w3.org/2000/svg", "circle");
             halo.classList.add("eg-branch-preview-node-halo");
-            halo.setAttribute("r", dense ? "11.5" : "13");
+            halo.setAttribute("r", String(haloR));
             group.appendChild(halo);
+
+            if (!isCore) {
+                const ring = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+                ring.classList.add("eg-branch-preview-ghost-ring");
+                ring.setAttribute("r", String(dotR + 3.5));
+                group.appendChild(ring);
+            }
 
             const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
             circle.classList.add("eg-branch-preview-circle");
-            circle.setAttribute("r", dense ? "7" : "8.5");
+            circle.setAttribute("r", String(dotR));
             group.appendChild(circle);
 
-            if (!isCore) {
-                const core = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-                core.classList.add("eg-branch-preview-ghost-core");
-                core.setAttribute("r", dense ? "3.2" : "3.8");
-                group.appendChild(core);
-            }
-
-            group.appendChild(this.createOuterLabel(path, position, dense));
+            const { el, labelTop, labelBottom } = this.createOuterLabel(path, position, dense);
+            group.appendChild(el);
+            minY = Math.min(position.y - haloR, position.y + labelTop);
+            maxY = Math.max(position.y + haloR, position.y + labelBottom);
         }
 
         this.bindSvgNode(group, path);
         this.svg.appendChild(group);
+        return { minY, maxY };
     }
 
-    /** 将标签严格置于圆圈外侧，按象限自动对齐，彻底杜绝文字压圈和横向溢出。 */
-    private createOuterLabel(path: string, position: Point, dense: boolean): SVGTextElement {
+    /** 将标签严格置于圆点外侧，按象限自动对齐，并返回精确垂直占用以便自适应裁切画布。 */
+    private createOuterLabel(
+        path: string,
+        position: Point,
+        dense: boolean,
+    ): { el: SVGTextElement; labelTop: number; labelBottom: number } {
         const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
         label.classList.add("eg-branch-preview-label");
 
@@ -510,37 +537,47 @@ export class BranchPreviewView extends Component {
         const dist = Math.hypot(dx, dy) || 1;
         const cos = dx / dist;
         const sin = dy / dist;
-        const pad = dense ? 10 : 12;
+        const pad = dense ? 10.5 : 13;
 
         let anchor: "start" | "middle" | "end" = "middle";
         let x = 0;
         let y = 0;
         let maxChars = 12;
+        let labelTop = -8;
+        let labelBottom = 8;
 
         if (Math.abs(cos) < 0.28) {
             anchor = "middle";
             x = 0;
-            y = sin < 0 ? -(pad + 2) : pad + 9;
+            if (sin < 0) {
+                y = -(pad + 2);
+                labelTop = y - 12;
+                labelBottom = y + 2;
+            } else {
+                y = pad + 10;
+                labelTop = y - 10;
+                labelBottom = y + 4;
+            }
             maxChars = dense ? 10 : 14;
         } else if (cos > 0) {
             anchor = "start";
             x = pad;
             y = 4;
-            const avail = Math.max(46, SVG_WIDTH - (position.x + pad) - 4);
-            maxChars = Math.max(5, Math.min(11, Math.floor(avail / 10)));
+            const avail = Math.max(46, SVG_WIDTH - (position.x + pad) - 6);
+            maxChars = Math.max(5, Math.min(11, Math.floor(avail / 10.5)));
         } else {
             anchor = "end";
             x = -pad;
             y = 4;
-            const avail = Math.max(46, (position.x - pad) - 4);
-            maxChars = Math.max(5, Math.min(11, Math.floor(avail / 10)));
+            const avail = Math.max(46, (position.x - pad) - 6);
+            maxChars = Math.max(5, Math.min(11, Math.floor(avail / 10.5)));
         }
 
         label.setAttribute("text-anchor", anchor);
         label.setAttribute("x", String(x));
         label.setAttribute("y", String(y));
         label.textContent = this.displayName(path, maxChars);
-        return label;
+        return { el: label, labelTop, labelBottom };
     }
 
     private bindSvgNode(group: SVGGElement, path: string): void {
@@ -596,8 +633,8 @@ export class BranchPreviewView extends Component {
             const filters = parent.createDiv({ cls: "eg-branch-preview-filters", attr: { role: "group", "aria-label": "按方向筛选" } });
             const items: Array<[DirectionFilter, string]> = [
                 ["all", `全部 ${neighbors.length}`],
-                ["out", `引出 → ${outCount}`],
-                ["in", `引入 ← ${inCount}`],
+                ["out", `引出 ${outCount}`],
+                ["in", `引入 ${inCount}`],
             ];
             for (const [key, label] of items) {
                 const btn = filters.createEl("button", {
@@ -734,7 +771,7 @@ export class BranchPreviewView extends Component {
         });
     }
 
-    private renderControls(mode: ViewMode): void {
+    private renderControls(): void {
         if (!this.root || !this.branch) return;
         const footer = this.root.createDiv({ cls: "eg-branch-preview-controls" });
         const row = footer.createDiv({ cls: "eg-branch-preview-footer-row" });
@@ -742,8 +779,8 @@ export class BranchPreviewView extends Component {
 
         const sourceText = this.includeSources
             ? "隐藏来源"
-            : (this.branch.hidden > 0 ? `含来源 (+${this.branch.hidden})` : "显示来源");
-        const srcBtn = this.addButton(left, sourceText, "sources", () => this.callbacks.toggleSources());
+            : (this.branch.hidden > 0 ? `来源 +${this.branch.hidden}` : "显示来源");
+        const srcBtn = this.addButton(left, sourceText, "sources", () => this.callbacks.toggleSources(), false, "切换是否包含来源关联");
         srcBtn.classList.toggle("is-active", this.includeSources);
 
         if (this.pages > 1) {
@@ -756,17 +793,13 @@ export class BranchPreviewView extends Component {
 
         const retainBtn = this.addButton(
             row,
-            this.retained ? "✓ 已保留" : "+ 保留这一层",
+            this.retained ? "已保留" : "保留这一层",
             "retain",
             () => this.callbacks.retain(),
             this.retained,
+            this.retained ? "该层已保留到正式图谱" : "将当前层及探索路径加入正式图谱",
         );
         retainBtn.classList.add(this.retained ? "is-retained" : "mod-primary");
-
-        const hintText = mode === "map"
-            ? "悬停节点深入下层 · 右键查引用 · Alt+点击定位"
-            : "悬停联动主图 · 点击「深入」下钻 · Alt+点击定位";
-        footer.createDiv({ cls: "eg-branch-preview-hint", text: hintText });
     }
 
     private addButton(
@@ -821,10 +854,10 @@ export class BranchPreviewView extends Component {
         if (anchor) positions.set(anchor, { x: SVG_CX, y: SVG_CY });
         const others = paths.filter(path => path !== anchor);
         const dense = others.length > AUTO_LIST_THRESHOLD;
-        const radius = dense ? 56 : Math.min(68, Math.max(54, 42 + others.length * 3.5));
+        const radius = dense ? 54 : Math.min(68, Math.max(54, 44 + others.length * 3.5));
         others.forEach((path, index) => {
             const angle = -Math.PI / 2 + (Math.PI * 2 * index) / Math.max(1, others.length);
-            const r = dense ? (index % 2 === 0 ? 54 : 84) : radius;
+            const r = dense ? (index % 2 === 0 ? 54 : 82) : radius;
             positions.set(path, { x: SVG_CX + Math.cos(angle) * r, y: SVG_CY + Math.sin(angle) * r });
         });
         return positions;
@@ -938,18 +971,10 @@ export class BranchPreviewView extends Component {
         return svg;
     }
 
-    private createGripIcon(): SVGSVGElement {
-        return this.svgIcon(
-            "0 0 24 24",
-            `<g fill="currentColor"><circle cx="9" cy="6" r="1.8"/><circle cx="15" cy="6" r="1.8"/><circle cx="9" cy="12" r="1.8"/><circle cx="15" cy="12" r="1.8"/><circle cx="9" cy="18" r="1.8"/><circle cx="15" cy="18" r="1.8"/></g>`,
-            12,
-        );
-    }
-
     private createMapIcon(): SVGSVGElement {
         return this.svgIcon(
             "0 0 24 24",
-            `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="20" r="2"/><line x1="9.8" y1="10" x2="6.6" y2="7.4"/><line x1="14.2" y1="10" x2="17.4" y2="7.4"/><line x1="12" y1="15" x2="12" y2="18"/></g>`,
+            `<g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="2.8" fill="currentColor" stroke="none"/><circle cx="5.5" cy="6.5" r="2.1"/><circle cx="18.5" cy="6.5" r="2.1"/><circle cx="12" cy="19.5" r="2.1"/><line x1="9.6" y1="10" x2="7.2" y2="8"/><line x1="14.4" y1="10" x2="16.8" y2="8"/><line x1="12" y1="15" x2="12" y2="17.2"/></g>`,
             13,
         );
     }
@@ -957,7 +982,7 @@ export class BranchPreviewView extends Component {
     private createListIcon(): SVGSVGElement {
         return this.svgIcon(
             "0 0 24 24",
-            `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="9" y1="6" x2="20" y2="6"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="18" x2="20" y2="18"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor"/></g>`,
+            `<g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="9" y1="6.5" x2="19.5" y2="6.5"/><line x1="9" y1="12" x2="19.5" y2="12"/><line x1="9" y1="17.5" x2="19.5" y2="17.5"/><circle cx="4.8" cy="6.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="4.8" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="4.8" cy="17.5" r="1.3" fill="currentColor" stroke="none"/></g>`,
             13,
         );
     }
@@ -965,7 +990,7 @@ export class BranchPreviewView extends Component {
     private createCloseIcon(): SVGSVGElement {
         return this.svgIcon(
             "0 0 24 24",
-            `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></g>`,
+            `<g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="17.5" y1="6.5" x2="6.5" y2="17.5"/><line x1="6.5" y1="6.5" x2="17.5" y2="17.5"/></g>`,
             13,
         );
     }
@@ -973,7 +998,7 @@ export class BranchPreviewView extends Component {
     private createQuoteIcon(): SVGSVGElement {
         return this.svgIcon(
             "0 0 24 24",
-            `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.2-1 4-3 5"/><path d="M20 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.2-1 4-3 5"/></g>`,
+            `<g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.2-1 4-3 5"/><path d="M20 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.2-1 4-3 5"/></g>`,
             12,
         );
     }
@@ -981,7 +1006,7 @@ export class BranchPreviewView extends Component {
     private createChevronIcon(): SVGSVGElement {
         return this.svgIcon(
             "0 0 24 24",
-            `<polyline fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="9 18 15 12 9 6"/>`,
+            `<polyline fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="9 18 15 12 9 6"/>`,
             11,
         );
     }

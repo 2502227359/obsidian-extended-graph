@@ -8,6 +8,7 @@ export class SettingDisplay extends SettingsSection {
     }
 
     protected override addBody() {
+        this.addUseObsidianFont();
         this.addDisableNodes();
         this.addBorderUnresolved();
         this.addLinkSameColorAsNodes();
@@ -22,6 +23,26 @@ export class SettingDisplay extends SettingsSection {
         this.addShowPinIcon();
     }
 
+
+    private addUseObsidianFont() {
+        this.elementsBody.push(new Setting(this.containerEl)
+            .setName(t("features.useObsidianFont"))
+            .setDesc(t("features.useObsidianFontDesc"))
+            .addToggle(cb => {
+                cb.setValue(ExtendedGraphInstances.settings.useObsidianFont !== false);
+                cb.onChange(async (value) => {
+                    ExtendedGraphInstances.settings.useObsidianFont = value;
+                    await ExtendedGraphInstances.plugin.saveSettings();
+                    for (const instances of ExtendedGraphInstances.graphsManager.allInstances.values()) {
+                        for (const node of instances.nodesSet.extendedElementsMap.values()) {
+                            node.extendedText.updateTextStyle();
+                        }
+                        instances.graphEventsDispatcher.branches?.onCSSChange();
+                        instances.renderer.changed();
+                    }
+                });
+            }).settingEl);
+    }
 
     /** Was a standalone row floating between the nav and the first section. */
     private addDisableNodes() {

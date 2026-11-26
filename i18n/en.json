@@ -162,6 +162,8 @@
         "depthPalette": "Depth color palette",
         "depthPaletteDesc": "Choose the color palette for the depth level coloring nodes",
         "disableNodes": "Disable nodes",
+        "useObsidianFont": "Use Obsidian font for graph labels",
+        "useObsidianFontDesc": "Render main graph and hover preview node labels with the font configured in Obsidian Appearance settings",
         "disableNodesDesc": "When all arcs are disabled on the node, remove it from the graph",
         "excludeSourceFolders": "Exclude source folders",
         "excludeSourceFoldersDesc": "Exclude forward links with source inside some folders (i.e. links coming out one of these folders)",

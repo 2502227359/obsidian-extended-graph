@@ -4,6 +4,7 @@ import { ExtendedGraphInstances, type GraphInstances } from "../pluginInstances"
 import type { HoverBranchVisualStyle } from "../settings/settings";
 import * as Color from "../colors/color-bits";
 import { nodeLabel } from "../ui/nodeLabels";
+import { resolveObsidianFontFamily } from "./extendedElements/extendedGraphText";
 
 export type PreviewRegion = "main" | "mini";
 
@@ -243,8 +244,8 @@ export class PreviewLayer {
         const shift = hasReverse ? 2.5 : 0;
         const nx = -uy * shift, ny = ux * shift;
 
-        const startPad = this.nodeVisualRadius(item.edge.source) + 2;
-        const endPad = this.nodeVisualRadius(item.edge.target) + 3;
+        const startPad = this.nodeVisualRadius(item.edge.source) + 5;
+        const endPad = this.nodeVisualRadius(item.edge.target) + 6;
         if (dist <= startPad + endPad + 4) return;
 
         const start: Point = { x: rawSource.x + ux * startPad + nx, y: rawSource.y + uy * startPad + ny };
@@ -257,30 +258,30 @@ export class PreviewLayer {
         const highlighted = !!this.highlightedPath && (item.edge.source === this.highlightedPath || item.edge.target === this.highlightedPath);
         const dimmed = !!this.highlightedPath && !highlighted;
 
-        let width = 1.6;
+        let width = 1.35;
         let alpha = 0.72;
         if (highlighted) {
-            width = 2.4;
-            alpha = 0.95;
+            width = 2.0;
+            alpha = 0.94;
         } else if (dimmed) {
-            width = 1.3;
+            width = 1.15;
             alpha = 0.16;
         } else if (item.trail) {
-            width = 2.0;
-            alpha = 0.88;
+            width = 1.75;
+            alpha = 0.86;
         } else if (style === "tone") {
-            if (isOutgoing) { width = 1.8; alpha = 0.80; }
-            else if (isIncoming) { width = 1.4; alpha = 0.42; }
-            else { width = 1.4; alpha = 0.48; }
+            if (isOutgoing) { width = 1.5; alpha = 0.76; }
+            else if (isIncoming) { width = 1.25; alpha = 0.42; }
+            else { width = 1.25; alpha = 0.46; }
         } else {
-            width = isOutgoing ? 1.7 : 1.5;
-            alpha = isOutgoing ? 0.78 : 0.65;
+            width = isOutgoing ? 1.5 : 1.3;
+            alpha = isOutgoing ? 0.76 : 0.62;
         }
 
         const useDashed = style === "dashed" && !item.trail && (isIncoming || isGhostEdge);
-        const lineEnd: Point = { x: end.x - ux * 5, y: end.y - uy * 5 };
+        const lineEnd: Point = { x: end.x - ux * 4.5, y: end.y - uy * 4.5 };
         item.graphic.lineStyle({ width, color: this.colors.accentText, alpha });
-        if (useDashed) this.drawDashedSegment(item.graphic, start, lineEnd, 5, 4);
+        if (useDashed) this.drawDashedSegment(item.graphic, start, lineEnd, 4.5, 3.5);
         else {
             item.graphic.moveTo(start.x, start.y);
             item.graphic.lineTo(lineEnd.x, lineEnd.y);
@@ -304,8 +305,8 @@ export class PreviewLayer {
 
     private drawArrow(graphic: Graphics, source: Point, target: Point, alpha: number): void {
         const angle = Math.atan2(target.y - source.y, target.x - source.x);
-        const wing = 7.5;
-        const spread = 0.48;
+        const wing = 6.5;
+        const spread = 0.46;
         const left: Point = { x: target.x - Math.cos(angle - spread) * wing, y: target.y - Math.sin(angle - spread) * wing };
         const right: Point = { x: target.x - Math.cos(angle + spread) * wing, y: target.y - Math.sin(angle + spread) * wing };
         graphic.lineStyle(0);
@@ -319,8 +320,8 @@ export class PreviewLayer {
 
     private nodeVisualRadius(path: string): number {
         const node = this.nodes.get(path);
-        if (!node) return 12;
-        return node.core ? this.coreRadius(path) : (this.highlightedPath === path ? 12.5 : 11);
+        if (!node) return 9;
+        return node.core ? this.coreRadius(path) : (this.highlightedPath === path ? 9.5 : 8);
     }
 
     private positionOf(path: string): Point | undefined {
@@ -383,8 +384,9 @@ export class PreviewLayer {
 
     private coreRadius(path: string): number {
         const node = this.instances.renderer.nodes.find(item => item.id === path);
-        if (!node) return 15;
-        return Math.max(14, Math.min(96, node.getSize() + 6));
+        if (!node) return 16;
+        // 留出外围净空，避免压住 Extended Graph 自身的彩色分类弧
+        return Math.max(16, Math.min(100, node.getSize() + 8));
     }
 
     private createRing(): Graphics {
@@ -402,23 +404,35 @@ export class PreviewLayer {
         const style = this.visualStyle();
 
         if (isAnchor || highlighted) {
-            ring.beginFill(this.colors.accent, isAnchor ? 0.14 : 0.18);
-            ring.drawCircle(0, 0, radius + 4.5);
+            ring.beginFill(this.colors.accent, isAnchor ? 0.11 : 0.14);
+            ring.drawCircle(0, 0, radius + 4);
             ring.endFill();
         }
 
-        const ringAlpha = dimmed ? 0.25 : (isAnchor || highlighted ? 0.95 : (style === "tone" && incomingOnly ? 0.50 : 0.80));
-        const ringWidth = isAnchor ? 2.2 : (highlighted ? 2.5 : 1.8);
+        const ringAlpha = dimmed ? 0.22 : (isAnchor || highlighted ? 0.88 : (style === "tone" && incomingOnly ? 0.44 : 0.72));
+        const ringWidth = isAnchor ? 1.8 : (highlighted ? 2.0 : 1.4);
         ring.lineStyle({ width: ringWidth, color: this.colors.accentText, alpha: ringAlpha });
         ring.drawCircle(0, 0, radius);
     }
 
     private createLabel(path: string): Text {
-        const label = new Text(nodeLabel(path, this.visiblePaths, 14), { fontSize: 12, fill: this.colors.text });
+        const label = new Text(nodeLabel(path, this.visiblePaths, 14), {
+            fontSize: 12,
+            fill: this.colors.text,
+            fontFamily: this.labelFontFamily(),
+        });
+        label.resolution = Math.min(2, this.instances.view.containerEl.win.devicePixelRatio || 1);
         label.anchor.set(0.5, 0);
-        label.position.set(0, 19);
+        label.position.set(0, 16);
         label.eventMode = "none";
         return label;
+    }
+
+    private labelFontFamily(): string {
+        const fallback = 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        if (ExtendedGraphInstances.settings.useObsidianFont === false) return fallback;
+        const obsidianFont = resolveObsidianFontFamily(this.instances.view.containerEl.win);
+        return obsidianFont ? `${obsidianFont}, ${fallback}` : fallback;
     }
 
     private bindNodeEvents(shape: Graphics | Text, path: string): void {
@@ -486,50 +500,29 @@ export class PreviewLayer {
         shape.drawCircle(0, 0, 16);
         shape.endFill();
 
-        const outerR = highlighted ? 12.5 : 11;
-        const innerR = highlighted ? 6.5 : 5.5;
+        const dotR = highlighted ? 9 : 7.5;
+        const haloR = highlighted ? 15.5 : 13;
 
-        if (highlighted) {
-            shape.beginFill(this.colors.accent, 0.18);
-            shape.drawCircle(0, 0, 16.5);
-            shape.endFill();
-        }
+        // Apple 极简实心点 + 单层柔光晕（无套娃靶心）
+        shape.beginFill(this.colors.accent, highlighted ? 0.20 : (incomingOnly ? 0.09 : 0.13));
+        shape.drawCircle(0, 0, haloR);
+        shape.endFill();
 
         if (style === "dashed") {
-            shape.beginFill(this.colors.surface, 0.92);
-            shape.drawCircle(0, 0, outerR);
-            shape.endFill();
-            shape.beginFill(this.colors.accent, highlighted ? 0.20 : 0.12);
-            shape.drawCircle(0, 0, outerR);
-            shape.endFill();
-            this.drawDashedCircle(shape, outerR, highlighted ? 1.8 : 1.4, highlighted ? 0.95 : 0.76);
-            shape.lineStyle(0);
-            shape.beginFill(this.colors.accent, highlighted ? 0.98 : 0.85);
-            shape.drawCircle(0, 0, innerR);
-            shape.endFill();
-        } else {
-            // 颜色深浅区分：外圈柔和着色环 + 内核主色点（引出更深、引入更柔和）
-            const ringAlpha = highlighted ? 0.90 : (incomingOnly ? 0.40 : 0.65);
-            const fillAlpha = highlighted ? 0.24 : (incomingOnly ? 0.10 : 0.17);
-            const coreAlpha = highlighted ? 0.98 : (incomingOnly ? 0.60 : 0.88);
-            shape.beginFill(this.colors.surface, 0.94);
-            shape.drawCircle(0, 0, outerR);
-            shape.endFill();
-            shape.lineStyle({ width: highlighted ? 1.8 : 1.4, color: this.colors.accent, alpha: ringAlpha });
-            shape.beginFill(this.colors.accent, fillAlpha);
-            shape.drawCircle(0, 0, outerR);
-            shape.endFill();
-            shape.lineStyle(0);
-            shape.beginFill(this.colors.accent, coreAlpha);
-            shape.drawCircle(0, 0, innerR);
-            shape.endFill();
+            this.drawDashedCircle(shape, haloR - 1.5, highlighted ? 1.5 : 1.2, highlighted ? 0.85 : 0.60);
         }
+
+        shape.lineStyle(0);
+        const dotAlpha = highlighted ? 0.98 : (style === "tone" && incomingOnly ? 0.62 : 0.90);
+        shape.beginFill(this.colors.accent, dotAlpha);
+        shape.drawCircle(0, 0, dotR);
+        shape.endFill();
     }
 
     private drawDashedCircle(shape: Graphics, radius: number, width: number, alpha: number): void {
         const segments = 12;
         const step = (Math.PI * 2) / segments;
-        const dashArc = step * 0.58;
+        const dashArc = step * 0.56;
         shape.lineStyle({ width, color: this.colors.accent, alpha });
         for (let i = 0; i < segments; ++i) {
             const start = i * step;
@@ -542,9 +535,12 @@ export class PreviewLayer {
         const isAnchor = node.path === this.anchor;
         const highlighted = this.highlightedPath === node.path;
         const dimmed = !!this.highlightedPath && !highlighted && !isAnchor;
-        node.group.alpha = dimmed ? 0.34 : 1;
+        node.group.alpha = dimmed ? 0.30 : 1;
         if (node.shape) this.drawGhost(node.shape, node.path);
-        if (node.label) node.label.style.fill = this.colors.text;
+        if (node.label) {
+            node.label.style.fill = this.colors.text;
+            node.label.style.fontFamily = this.labelFontFamily();
+        }
         if (node.ring) this.drawRing(node.ring, node.path, this.coreRadius(node.path));
     }
 

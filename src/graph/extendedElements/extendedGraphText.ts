@@ -1,7 +1,15 @@
 
 import { GraphNode } from "obsidian-typings";
 import { Point, TextMetrics, TextStyle } from "pixi.js";
-import { CSSBridge, getFile, getFileInteractives, GraphInstances, hex2int, rgb2int, textStyleFill2int } from "../../internal";
+import { CSSBridge, ExtendedGraphInstances, getFile, getFileInteractives, GraphInstances, textStyleFill2int } from "../../internal";
+
+export function resolveObsidianFontFamily(win: Window): string {
+    const style = win.getComputedStyle(win.document.body);
+    const raw = style.getPropertyValue("--font-interface").trim()
+        || style.getPropertyValue("--font-text").trim()
+        || style.fontFamily;
+    return raw.replace(/\s+/g, " ").trim();
+}
 
 export class ExtendedGraphText {
     coreElement: GraphNode;
@@ -59,17 +67,23 @@ export class ExtendedGraphText {
 
         const useCustomCSS = !!this.instances.extendedStyleEl;
         const addStroke = this.instances.settings.enableFeatures[this.instances.type]['names'] && this.instances.settings.addBackgroundToName;
-        if (!useCustomCSS && !addStroke) return;
+        const useObsidianFont = ExtendedGraphInstances.settings.useObsidianFont !== false;
+        if (!useCustomCSS && !addStroke && !useObsidianFont) {
+            this.restoreTextStyle();
+            return;
+        }
 
-        const customStyle = this.instances.cssBridge.getNodeTextStyle(this.coreElement.id);
+        const customStyle = useCustomCSS ? this.instances.cssBridge.getNodeTextStyle(this.coreElement.id) : undefined;
+        const obsidianFont = useObsidianFont ? resolveObsidianFontFamily(this.instances.view.containerEl.win) : "";
 
-        const fontNode = (typeof this.coreElement.text.style.fontFamily === "string")
-            ? this.coreElement.text.style.fontFamily
-            : this.coreElement.text.style.fontFamily.join(', ');
+        const baseStyle = this.coreGetTextStyle();
+        const fontNode = (typeof baseStyle.fontFamily === "string")
+            ? baseStyle.fontFamily
+            : baseStyle.fontFamily.join(', ');
 
         this.coreElement.getTextStyle = () => {
             const coreStyle = this.coreGetTextStyle();
-            if (useCustomCSS) {
+            if (useCustomCSS && customStyle) {
                 coreStyle.fontFamily = customStyle.fontFamily + ", " + fontNode;
                 coreStyle.fontStyle = customStyle.fontStyle;
                 coreStyle.fontVariant = customStyle.fontVariant;
@@ -94,6 +108,9 @@ export class ExtendedGraphText {
                         textStyleFill2int(coreStyle.fill) ?? this.coreElement.renderer.colors.text.rgb
                     );
                 }
+            }
+            else if (obsidianFont) {
+                coreStyle.fontFamily = `${obsidianFont}, ${fontNode}`;
             }
             if (addStroke) {
                 coreStyle.stroke = CSSBridge.backgroundColor;

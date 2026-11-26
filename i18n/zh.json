@@ -162,6 +162,8 @@
         "depthPalette": "深度调色板",
         "depthPaletteDesc": "选择用于深度层级节点的配色方案",
         "disableNodes": "禁用节点",
+        "useObsidianFont": "图谱节点跟随 Obsidian 字体",
+        "useObsidianFontDesc": "使主图和悬浮预览的节点名称自动使用你在 Obsidian 外观设置中配置的字体（如霞鹜文楷）",
         "disableNodesDesc": "当节点上所有圆弧都被禁用时，将其从图谱中移除",
         "excludeSourceFolders": "排除来源文件夹",
         "excludeSourceFoldersDesc": "排除来源在某些文件夹内的正向链接（即来自这些文件夹的链接）",
