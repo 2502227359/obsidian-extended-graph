@@ -113,6 +113,62 @@ export async function previewDualViewAndAutoList(plugin) {
         await waitFor(() => panel.dataset.anchor === out1.path, '点击深入按钮应下钻到下一层');
         assert.ok(panel.querySelector(`.eg-branch-preview-trail-path[data-path="${CSS.escape(anchorA.path)}"]`), '下钻后应显示祖先面包屑');
 
+        // 验证高倍放大下临时节点文字清晰度（resolution 跟随缩放）且大标签区域不拦截画布拖拽点击
+        const branches = ExtendedGraphInstances.graphsManager.allInstances.get(smallLeaf.id).graphEventsDispatcher.branches;
+        const renderer = smallLeaf.view.renderer;
+        const origScale = renderer.scale;
+        const origNodeScale = renderer.nodeScale;
+        try {
+            renderer.scale = 5.65;
+            renderer.nodeScale = 0.42;
+            branches.frame();
+            const layerNow = renderer.hanger.children.find(c => c.name === 'eg-branch-layer');
+            const ghostGroup = layerNow.children.find(c => c.name === `eg-branch-node:${out1.path}`);
+            const ghostLabel = ghostGroup.children.find(c => c.text);
+            assert.ok(ghostLabel.resolution >= 3, `高倍放大时临时节点文字 resolution 应动态提升防模糊：resolution=${ghostLabel.resolution}`);
+            assert.equal(ghostLabel.eventMode, 'none', '临时节点文字不应拦截画布点击事件');
+            const canvasRect = renderer.px.view.getBoundingClientRect();
+            const farLabelHit = branches.preview.hitNode(new MouseEvent('pointerdown', {
+                clientX: canvasRect.left + ghostGroup.getGlobalPosition().x + 90,
+                clientY: canvasRect.top + ghostGroup.getGlobalPosition().y + 35,
+            }));
+            assert.equal(farLabelHit, undefined, '节点圆点外的空白／标签区域不应被 hitNode 误判命中而阻塞拖拽');
+        } finally {
+            renderer.scale = origScale;
+            renderer.nodeScale = origNodeScale;
+            branches.frame();
+        }
+
+        // 验证浮窗右下角手柄自由缩放与双击复位
+        const handleSe = panel.querySelector('.eg-branch-preview-resize.is-se');
+        assert.ok(handleSe, '浮窗应提供右下角缩放手柄');
+        const beforeResize = panel.getBoundingClientRect();
+        handleSe.dispatchEvent(new PointerEvent('pointerdown', {
+            button: 0,
+            pointerId: 21,
+            clientX: beforeResize.right - 2,
+            clientY: beforeResize.bottom - 2,
+            bubbles: true,
+        }));
+        window.dispatchEvent(new PointerEvent('pointermove', {
+            pointerId: 21,
+            clientX: beforeResize.right + 88,
+            clientY: beforeResize.bottom + 68,
+            bubbles: true,
+        }));
+        window.dispatchEvent(new PointerEvent('pointerup', {
+            pointerId: 21,
+            clientX: beforeResize.right + 88,
+            clientY: beforeResize.bottom + 68,
+            bubbles: true,
+        }));
+        const afterResize = panel.getBoundingClientRect();
+        assert.equal(panel.classList.contains('is-custom-size'), true, '缩放后浮窗应进入自定义尺寸态');
+        assert.ok(afterResize.width >= beforeResize.width + 50, `拖动右下角应增大浮窗宽度：${beforeResize.width} -> ${afterResize.width}`);
+        assert.ok(afterResize.height >= beforeResize.height + 40, `拖动右下角应增大浮窗高度：${beforeResize.height} -> ${afterResize.height}`);
+        handleSe.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        assert.equal(panel.classList.contains('is-custom-size'), false, '双击缩放手柄应恢复自适应默认尺寸');
+
         // Escape 键应关闭浮窗
         panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
         assert.equal(panel.hidden, true, '按 Esc 应收起浮窗');

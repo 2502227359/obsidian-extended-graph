@@ -64,6 +64,7 @@ export class PreviewLayer {
     private anchorOrigin: Point = { x: 0, y: 0 };
     private colors: PreviewColors;
     private highlightedPath?: string;
+    private lastRenderKey = "";
 
     constructor(private readonly instances: GraphInstances, private readonly callbacks: PreviewCallbacks) { }
 
@@ -81,7 +82,7 @@ export class PreviewLayer {
         this.edgeKeys = new Set(this.visibleEdges.map(edge => this.edgeKey(edge.source, edge.target)));
         this.buildNodes(previous);
         this.buildEdges();
-        this.updatePositions();
+        this.updatePositions(true);
         this.alpha = 0;
         if (this.root) this.root.alpha = this.alpha;
     }
@@ -91,6 +92,7 @@ export class PreviewLayer {
         if (!this.root) return;
         for (const node of this.nodes.values()) this.refreshNodeVisuals(node);
         for (const edge of this.edges) this.drawEdge(edge);
+        this.lastRenderKey = "";
         this.instances.renderer.changed();
     }
 
@@ -100,6 +102,7 @@ export class PreviewLayer {
         if (!this.root) return;
         for (const node of this.nodes.values()) this.refreshNodeVisuals(node);
         for (const edge of this.edges) this.drawEdge(edge);
+        this.lastRenderKey = "";
         this.instances.renderer.changed();
     }
 
@@ -107,7 +110,7 @@ export class PreviewLayer {
         if (!this.root) return;
         this.alpha = Math.max(0, Math.min(1, alpha));
         this.root.alpha = this.alpha;
-        this.updatePositions();
+        this.updatePositions(false);
     }
 
     clear(): void {
@@ -119,6 +122,7 @@ export class PreviewLayer {
         this.trailEdgeKeys.clear();
         this.edgeKeys.clear();
         this.highlightedPath = undefined;
+        this.lastRenderKey = "";
         this.alpha = 0;
         if (this.root) {
             this.root.removeFromParent();
@@ -168,10 +172,9 @@ export class PreviewLayer {
         shape.cursor = "pointer";
         node.label = this.createLabel(path);
         group.addChild(shape);
-        node.label.eventMode = "static";
-        node.label.cursor = "pointer";
+        // 与正式节点一致，标签不抢占画布指针事件，避免宽文本矩形吞掉左键拖图
+        node.label.eventMode = "none";
         group.addChild(node.label);
-        this.bindNodeEvents(node.label, path);
         this.bindNodeEvents(shape, path);
     }
 
@@ -195,12 +198,13 @@ export class PreviewLayer {
     }
 
     private outwardOffset(index: number, total: number, baseAngle: number): Point {
-        const baseRadius = Math.max(88, 60 + Math.min(total, 10) * 7);
+        const scale = Math.max(0.55, Math.min(1.25, this.visualScale()));
+        const baseRadius = Math.max(54, (60 + Math.min(total, 10) * 7) * scale);
         if (total <= 1) return { x: Math.cos(baseAngle) * baseRadius, y: Math.sin(baseAngle) * baseRadius };
         const spread = total > 8 ? Math.PI * 1.45 : Math.min(Math.PI * 1.12, 0.65 + total * 0.23);
         const ratio = index / (total - 1) - 0.5;
         const angle = baseAngle + ratio * spread;
-        const radius = total > 6 && index % 2 === 1 ? baseRadius + 40 : baseRadius;
+        const radius = total > 6 && index % 2 === 1 ? baseRadius + 36 * scale : baseRadius;
         return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
     }
 
@@ -210,22 +214,46 @@ export class PreviewLayer {
             if (!this.nodes.has(edge.source) || !this.nodes.has(edge.target)) continue;
             const graphic = new Graphics();
             graphic.name = `eg-branch-edge:${edge.source}->${edge.target}`;
-            graphic.eventMode = "static";
-            graphic.cursor = "context-menu";
-            this.bindEdgeEvents(graphic);
+            graphic.eventMode = "none";
             this.edges.push({ edge, graphic, trail: this.trailEdgeKeys.has(this.edgeKey(edge.source, edge.target)) });
             this.root.addChildAt(graphic, 0);
         }
     }
 
-    private updatePositions(): void {
+    private updatePositions(force = false): void {
         if (!this.root) return;
         const anchorPoint = this.corePosition(this.anchor) ?? this.anchorOrigin;
+        const s = this.visualScale();
+        const res = this.targetLabelResolution(s);
+        const signatureParts: string[] = [
+            anchorPoint.x.toFixed(1),
+            anchorPoint.y.toFixed(1),
+            s.toFixed(3),
+            String(res),
+            this.highlightedPath ?? "",
+        ];
+        for (const [path, node] of this.nodes) {
+            const p = node.core ? this.corePosition(path) : this.add(anchorPoint, this.offsets.get(path));
+            if (p) signatureParts.push(`${p.x.toFixed(1)},${p.y.toFixed(1)}`);
+        }
+        const renderKey = signatureParts.join("|");
+        if (!force && renderKey === this.lastRenderKey) return;
+        this.lastRenderKey = renderKey;
+
         for (const [path, node] of this.nodes) {
             const position = node.core ? this.corePosition(path) : this.add(anchorPoint, this.offsets.get(path));
             if (!position) continue;
             node.group.position.set(position.x, position.y);
-            if (node.ring) this.drawRing(node.ring, path, this.coreRadius(path));
+            if (node.ring) {
+                this.drawRing(node.ring, path, this.coreRadius(path));
+            } else {
+                node.shape?.scale.set(s);
+                if (node.label) {
+                    node.label.scale.set(s);
+                    node.label.position.set(0, 12 * s);
+                    if (node.label.resolution !== res) node.label.resolution = res;
+                }
+            }
         }
         for (const edge of this.edges) this.drawEdge(edge);
     }
@@ -239,14 +267,15 @@ export class PreviewLayer {
         item.graphic.clear();
         if (dist < 2) return;
 
+        const s = this.visualScale();
         const ux = dx / dist, uy = dy / dist;
         const hasReverse = this.edgeKeys.has(this.edgeKey(item.edge.target, item.edge.source));
-        const shift = hasReverse ? 2.5 : 0;
+        const shift = hasReverse ? 2.5 * s : 0;
         const nx = -uy * shift, ny = ux * shift;
 
-        const startPad = this.nodeVisualRadius(item.edge.source) + 5;
-        const endPad = this.nodeVisualRadius(item.edge.target) + 6;
-        if (dist <= startPad + endPad + 4) return;
+        const startPad = this.nodeVisualRadius(item.edge.source) + 5 * s;
+        const endPad = this.nodeVisualRadius(item.edge.target) + 6 * s;
+        if (dist <= startPad + endPad + 3 * s) return;
 
         const start: Point = { x: rawSource.x + ux * startPad + nx, y: rawSource.y + uy * startPad + ny };
         const end: Point = { x: rawTarget.x - ux * endPad + nx, y: rawTarget.y - uy * endPad + ny };
@@ -258,35 +287,35 @@ export class PreviewLayer {
         const highlighted = !!this.highlightedPath && (item.edge.source === this.highlightedPath || item.edge.target === this.highlightedPath);
         const dimmed = !!this.highlightedPath && !highlighted;
 
-        let width = 1.35;
+        let width = 1.35 * s;
         let alpha = 0.72;
         if (highlighted) {
-            width = 2.0;
+            width = 2.0 * s;
             alpha = 0.94;
         } else if (dimmed) {
-            width = 1.15;
+            width = 1.15 * s;
             alpha = 0.16;
         } else if (item.trail) {
-            width = 1.75;
+            width = 1.75 * s;
             alpha = 0.86;
         } else if (style === "tone") {
-            if (isOutgoing) { width = 1.5; alpha = 0.76; }
-            else if (isIncoming) { width = 1.25; alpha = 0.42; }
-            else { width = 1.25; alpha = 0.46; }
+            if (isOutgoing) { width = 1.5 * s; alpha = 0.76; }
+            else if (isIncoming) { width = 1.25 * s; alpha = 0.42; }
+            else { width = 1.25 * s; alpha = 0.46; }
         } else {
-            width = isOutgoing ? 1.5 : 1.3;
+            width = (isOutgoing ? 1.5 : 1.3) * s;
             alpha = isOutgoing ? 0.76 : 0.62;
         }
 
         const useDashed = style === "dashed" && !item.trail && (isIncoming || isGhostEdge);
-        const lineEnd: Point = { x: end.x - ux * 4.5, y: end.y - uy * 4.5 };
+        const lineEnd: Point = { x: end.x - ux * 4.5 * s, y: end.y - uy * 4.5 * s };
         item.graphic.lineStyle({ width, color: this.colors.accentText, alpha });
-        if (useDashed) this.drawDashedSegment(item.graphic, start, lineEnd, 4.5, 3.5);
+        if (useDashed) this.drawDashedSegment(item.graphic, start, lineEnd, 4.5 * s, 3.5 * s);
         else {
             item.graphic.moveTo(start.x, start.y);
             item.graphic.lineTo(lineEnd.x, lineEnd.y);
         }
-        this.drawArrow(item.graphic, start, end, alpha);
+        this.drawArrow(item.graphic, start, end, alpha, s);
     }
 
     private drawDashedSegment(graphic: Graphics, start: Point, end: Point, dash: number, gap: number): void {
@@ -303,9 +332,9 @@ export class PreviewLayer {
         }
     }
 
-    private drawArrow(graphic: Graphics, source: Point, target: Point, alpha: number): void {
+    private drawArrow(graphic: Graphics, source: Point, target: Point, alpha: number, s: number): void {
         const angle = Math.atan2(target.y - source.y, target.x - source.x);
-        const wing = 6.5;
+        const wing = 6.5 * s;
         const spread = 0.46;
         const left: Point = { x: target.x - Math.cos(angle - spread) * wing, y: target.y - Math.sin(angle - spread) * wing };
         const right: Point = { x: target.x - Math.cos(angle + spread) * wing, y: target.y - Math.sin(angle + spread) * wing };
@@ -320,8 +349,9 @@ export class PreviewLayer {
 
     private nodeVisualRadius(path: string): number {
         const node = this.nodes.get(path);
-        if (!node) return 9;
-        return node.core ? this.coreRadius(path) : (this.highlightedPath === path ? 9.5 : 8);
+        const s = this.visualScale();
+        if (!node) return 9 * s;
+        return node.core ? this.coreRadius(path) : (this.highlightedPath === path ? 9.5 : 8) * s;
     }
 
     private positionOf(path: string): Point | undefined {
@@ -330,11 +360,17 @@ export class PreviewLayer {
         return node.core ? this.corePosition(path) : this.add(this.corePosition(this.anchor) ?? this.anchorOrigin, this.offsets.get(path));
     }
 
+    /** 仅按节点圆心热区命中，杜绝长标签大矩形拦截画布空白区域的左键拖拽平移。 */
     hitNode(event: MouseEvent): { path: string; edge?: BranchEdge } | undefined {
         if (!this.root || this.alpha < 0.05) return;
         const { x, y } = this.pointerPosition(event);
+        const screenRadius = Math.max(16, Math.min(34, 15 * (this.instances.renderer.scale || 1) * this.visualScale()));
         for (const [path, node] of this.nodes) {
-            if (!node.core && node.group.getBounds().contains(x, y)) return { path, edge: this.relationEdge(path) };
+            if (node.core) continue;
+            const center = node.group.getGlobalPosition();
+            if (Math.hypot(x - center.x, y - center.y) <= screenRadius) {
+                return { path, edge: this.relationEdge(path) };
+            }
         }
     }
 
@@ -352,7 +388,7 @@ export class PreviewLayer {
         const end = this.root.toLocal(this.pointerPosition(to));
         const anchor = this.corePosition(this.anchor) ?? this.anchorOrigin;
         this.offsets.set(path, { x: node.group.x + end.x - start.x - anchor.x, y: node.group.y + end.y - start.y - anchor.y });
-        this.updatePositions();
+        this.updatePositions(true);
     }
 
     hitEdge(event: MouseEvent): BranchEdge | undefined {
@@ -384,9 +420,22 @@ export class PreviewLayer {
 
     private coreRadius(path: string): number {
         const node = this.instances.renderer.nodes.find(item => item.id === path);
-        if (!node) return 16;
-        // 留出外围净空，避免压住 Extended Graph 自身的彩色分类弧
-        return Math.max(16, Math.min(100, node.getSize() + 8));
+        const s = this.visualScale();
+        if (!node) return 14 * s;
+        // 与正式节点按同一 nodeScale 缩放并留出净空，既不压彩色分类弧也不会放大后过大
+        return Math.max(10 * s, Math.min(90 * s, (node.getSize() + 7) * s));
+    }
+
+    private visualScale(): number {
+        const nodeScale = this.instances.renderer.nodeScale;
+        if (Number.isFinite(nodeScale) && nodeScale > 0) return Math.max(0.22, Math.min(2.2, nodeScale));
+        return 1;
+    }
+
+    private targetLabelResolution(s: number): number {
+        const scale = this.instances.renderer.scale || 1;
+        const dpr = this.instances.view.containerEl.win.devicePixelRatio || 1;
+        return Math.min(6, Math.max(2, Math.ceil(scale * s * dpr)));
     }
 
     private createRing(): Graphics {
@@ -397,6 +446,7 @@ export class PreviewLayer {
 
     private drawRing(ring: Graphics, path: string, radius: number): void {
         ring.clear();
+        const s = this.visualScale();
         const isAnchor = path === this.anchor;
         const highlighted = this.highlightedPath === path;
         const dimmed = !!this.highlightedPath && !highlighted && !isAnchor;
@@ -405,26 +455,28 @@ export class PreviewLayer {
 
         if (isAnchor || highlighted) {
             ring.beginFill(this.colors.accent, isAnchor ? 0.11 : 0.14);
-            ring.drawCircle(0, 0, radius + 4);
+            ring.drawCircle(0, 0, radius + 3.5 * s);
             ring.endFill();
         }
 
         const ringAlpha = dimmed ? 0.22 : (isAnchor || highlighted ? 0.88 : (style === "tone" && incomingOnly ? 0.44 : 0.72));
-        const ringWidth = isAnchor ? 1.8 : (highlighted ? 2.0 : 1.4);
+        const ringWidth = (isAnchor ? 1.8 : (highlighted ? 2.0 : 1.4)) * s;
         ring.lineStyle({ width: ringWidth, color: this.colors.accentText, alpha: ringAlpha });
         ring.drawCircle(0, 0, radius);
     }
 
     private createLabel(path: string): Text {
+        const s = this.visualScale();
         const label = new Text(nodeLabel(path, this.visiblePaths, 14), {
-            fontSize: 12,
+            fontSize: 13,
             fill: this.colors.text,
             fontFamily: this.labelFontFamily(),
             padding: 6,
         });
-        label.resolution = Math.min(2, this.instances.view.containerEl.win.devicePixelRatio || 1);
+        label.resolution = this.targetLabelResolution(s);
+        label.scale.set(s);
         label.anchor.set(0.5, 0);
-        label.position.set(0, 12);
+        label.position.set(0, 12 * s);
         label.eventMode = "none";
         return label;
     }
@@ -436,7 +488,7 @@ export class PreviewLayer {
         return obsidianFont ? `${obsidianFont}, ${fallback}` : fallback;
     }
 
-    private bindNodeEvents(shape: Graphics | Text, path: string): void {
+    private bindNodeEvents(shape: Graphics, path: string): void {
         shape.on("pointerover", event => {
             this.callbacks.hold("main");
             this.callbacks.highlight(path);
@@ -446,13 +498,6 @@ export class PreviewLayer {
             this.callbacks.highlight(undefined);
             this.callbacks.leave("main");
         });
-    }
-
-    private bindEdgeEvents(graphic: Graphics): void {
-        graphic.on("pointerover", () => {
-            this.callbacks.hold("main");
-        });
-        graphic.on("pointerout", () => this.callbacks.leave("main"));
     }
 
     private relationEdge(path: string): BranchEdge | undefined {
@@ -498,13 +543,13 @@ export class PreviewLayer {
 
         // 保留充足点击/拖动热区
         shape.beginFill(0xffffff, 0.001);
-        shape.drawCircle(0, 0, 16);
+        shape.drawCircle(0, 0, 15);
         shape.endFill();
 
         const dotR = highlighted ? 9 : 7.5;
         const haloR = highlighted ? 15.5 : 13;
 
-        // Apple 极简实心点 + 单层柔光晕（无套娃靶心）
+        // Apple 极简实心点 + 单层柔光晕
         shape.beginFill(this.colors.accent, highlighted ? 0.20 : (incomingOnly ? 0.09 : 0.13));
         shape.drawCircle(0, 0, haloR);
         shape.endFill();
@@ -539,8 +584,10 @@ export class PreviewLayer {
         node.group.alpha = dimmed ? 0.30 : 1;
         if (node.shape) this.drawGhost(node.shape, node.path);
         if (node.label) {
+            const s = this.visualScale();
             node.label.style.fill = this.colors.text;
             node.label.style.fontFamily = this.labelFontFamily();
+            node.label.resolution = this.targetLabelResolution(s);
         }
         if (node.ring) this.drawRing(node.ring, node.path, this.coreRadius(node.path));
     }

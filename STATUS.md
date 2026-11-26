@@ -11,7 +11,13 @@
 
 ## 二、本次变更影响范围
 
-- 本轮修复 2.8.2 主图字体跟随的两项缺陷，版本升级 `2.8.3`，作者保持 `coolmochi`（同步更新四处版本文件）：
+- 本轮修复 2.8.3 三项交互与渲染体验问题，版本升级 `2.8.4`，作者保持 `coolmochi`（同步更新 `package.json`、`package-lock.json`、`manifest.json`、`versions.json`）：
+  1. **修复高倍放大下临时节点文字放大模糊**：[previewLayer.ts](src/graph/previewLayer.ts) 引入 `visualScale()` 跟随 Obsidian 正式节点的 `renderer.nodeScale` 缩放临时节点圆点、标签字号、偏移、光晕、边宽与箭头，并新增 `targetLabelResolution()` 按 `scale * visualScale * devicePixelRatio` 动态提升 Pixi `Text.resolution`（上限 6），高倍放大下保持清晰锐利且比例与正式节点一致。
+  2. **支持悬浮预览卡片自由调节大小**：[previewLayout.ts](src/ui/previewLayout.ts) 与 [branchPreview.ts](src/ui/branchPreview.ts) 新增左/右/下边缘及左下/右下边角缩放手柄（`.eg-branch-preview-resize`），支持实时拖拽调节宽高、自动避让关联位置面板并在当前视图记忆尺寸、小图随宽度自适应重排 `viewBox` 与外置标签字数上限、双击缩放手柄一键复位；[styles.css](styles.css) 补充极简边角提示与 `.is-custom-size` 展开高度样式。
+  3. **消除主图左键拖拽平移 1–2 秒卡顿**：[previewLayer.ts](src/graph/previewLayer.ts) 将临时标签与边设为 `eventMode = "none"`，将 `hitNode()` 由整组大包围盒改为精确圆心半径距离判定，避免空白画布 `pointerdown` 被大字标签包围盒吞掉，并增加 `lastRenderKey` 脏检查跳过重复重绘；[branchExplorer.ts](src/graph/branchExplorer.ts) 在无预览空闲帧直接短路返回；[branchPreview.ts](src/ui/branchPreview.ts) 改用 `ResizeObserver` 消除每帧同步布局回流；[styles.css](styles.css) 将 `backdrop-filter` 由 `blur(22px)` 轻量化为 `blur(12px)` 降低 WebGL 叠加合成开销。
+- 本轮验证：新增高倍放大（`5.65x`）`label.resolution >= 3`、`label.eventMode === 'none'`、圆点外空白区不误命中及浮窗右下角拖拽缩放／双击复位回归断言；18 项悬浮关联／布局／标题／主题／键盘／隔离回归全绿；心衰真实样本双处预览探索通过；`npm run test:smoke` 正式构建与启停／图例／设置验收通过；CMBK 无损重载 `2.8.4`（`author: "coolmochi"`），全部 20 个节点 `missingFont: []`、`missingPad: []`，12 项保护文件哈希零变化，错误日志零新增。正式包备份在 `.test-results/releases/2.8.4`。
+
+- 上一轮修复 2.8.2 主图字体跟随的两项缺陷，版本升级 `2.8.3`，作者保持 `coolmochi`（同步更新四处版本文件）：
   1. **修复个别节点漏替换字体**：移除 [extendedGraphText.ts](src/graph/extendedElements/extendedGraphText.ts) 中 `updateTextStyle()` 对 `coreElement.text` 已存在的前置返回，并从原型绑定原始 `getTextStyle`，同时在 [extendedGraphNode.ts](src/graph/extendedElements/extendedGraphNode.ts) 的 `onInitGraphicsCalled()` 与 `setCoreElement()` 中保持包装，确保惰性创建或图形重建后的全部节点都应用 Obsidian 字体。
   2. **修复中文楷体笔画上下裁切残缺**：为 Pixi `TextStyle` 增加 `padding: 6` 安全内边距（同步覆盖主图正式节点与 [previewLayer.ts](src/graph/previewLayer.ts) 临时节点），避免 Pixi 按拉丁字高测量导致霞鹜文楷等中文字体上下笔画被切掉。
 - 本轮验证：新增惰性 `text` 节点字体包装及 `padding >= 6` 回归断言通过；4 项核心字体／双视图／主题／隔离回归全绿；CMBK 实机重载 `2.8.3`（`author: "coolmochi"`）后验证当前局部图谱全部 20 个节点 `missingFont: []`、`missingPad: []`，12 项保护文件哈希零变化，无新增错误。正式包备份在 `.test-results/releases/2.8.3`。
@@ -85,4 +91,4 @@
 
 ## 四、下次最该做的事
 
-在 CMBK 核验 2.8.3 的全部节点楷体渲染完整性及 Apple 极简悬浮预览细节；两项历史生命周期问题继续延期。
+在 CMBK 实机核验 2.8.4 的高倍放大临时节点清晰度、浮窗自由拖拽缩放及主图左键即时平移手感；两项历史生命周期问题继续延期。

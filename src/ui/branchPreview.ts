@@ -6,7 +6,7 @@ import { PreviewLayer } from "../graph/previewLayer";
 import type { PreviewCallbacks } from "../graph/previewLayer";
 import { nodeLabel } from "./nodeLabels";
 import { pathParse } from "../helpers/path";
-import { PreviewLayout } from "./previewLayout";
+import { PreviewLayout, type ResizeEdge } from "./previewLayout";
 
 export type { PreviewCallbacks, PreviewRegion } from "../graph/previewLayer";
 
@@ -26,11 +26,10 @@ type DirectionFilter = "all" | "out" | "in";
 type NodeDirection = "both" | "out" | "in" | "other";
 
 const AUTO_LIST_THRESHOLD = 8;
-const SVG_WIDTH = 340;
-const SVG_CX = 170;
+const DEFAULT_SVG_WIDTH = 340;
 const SVG_CY = 120;
 
-/** 与主图临时层共享数据的局部关系浮窗（Apple 极简风双视图 + 自适应包围盒小图）。 */
+/** 与主图临时层共享数据的局部关系浮窗（Apple 极简风双视图 + 自由缩放 + 自适应包围盒小图）。 */
 export class BranchPreviewView extends Component {
     private readonly layer: PreviewLayer;
     private readonly layoutManager: PreviewLayout;
@@ -53,15 +52,31 @@ export class BranchPreviewView extends Component {
     private manualViewMode?: ViewMode;
     private listFilter: DirectionFilter = "all";
     private highlightedPath?: string;
+    private svgWidth = DEFAULT_SVG_WIDTH;
+    private resizeObserver?: ResizeObserver;
+    private hadRelationsPanel = false;
 
     constructor(private readonly instances: GraphInstances, private readonly callbacks: PreviewCallbacks) {
         super();
         this.layer = new PreviewLayer(instances, callbacks);
-        this.layoutManager = this.addChild(new PreviewLayout(instances, callbacks));
+        this.layoutManager = this.addChild(new PreviewLayout(instances, callbacks, () => this.onPanelResized()));
     }
 
     override onload(): void {
         this.ensureRoot();
+        const win = this.instances.view.containerEl.win;
+        const ResizeObs = (win as Window & typeof globalThis).ResizeObserver;
+        if (typeof ResizeObs === "function") {
+            const observer = new ResizeObs(() => {
+                this.placementKey = "";
+                if (this.root && !this.root.hidden && !this.layoutManager.active) {
+                    this.positionPanel();
+                    this.updateTitleOverflow();
+                }
+            });
+            observer.observe(this.instances.view.contentEl);
+            this.resizeObserver = observer;
+        }
     }
 
     show(branch: NeighborBranch, trail: string[], trailEdges: BranchEdge[], includeSources: boolean, state: PreviewState): void {
@@ -85,6 +100,8 @@ export class BranchPreviewView extends Component {
             this.root.style.opacity = String(this.alpha);
             this.root.style.pointerEvents = "auto";
             this.root.classList.add("is-visible");
+            this.positionPanel();
+            this.updateTitleOverflow();
         }
     }
 
@@ -92,11 +109,17 @@ export class BranchPreviewView extends Component {
         const value = Math.max(0, Math.min(1, alpha));
         this.alpha = value;
         this.layer.frame(value);
-        if (this.root) {
+        if (this.root && !this.root.hidden) {
             this.root.style.opacity = String(value);
             this.root.style.pointerEvents = value > 0.01 ? "auto" : "none";
-            this.positionPanel();
-            this.updateTitleOverflow();
+            if (!this.layoutManager.active) {
+                const hasRelations = !!this.instances.view.contentEl.querySelector(".eg-relations-panel");
+                if (hasRelations !== this.hadRelationsPanel || !this.placementKey) {
+                    this.placementKey = "";
+                    this.positionPanel();
+                    this.updateTitleOverflow();
+                }
+            }
         }
     }
 
@@ -157,9 +180,39 @@ export class BranchPreviewView extends Component {
     }
 
     override onunload(): void {
+        this.resizeObserver?.disconnect();
+        this.resizeObserver = undefined;
         this.clear();
         this.root?.remove();
         this.root = undefined;
+    }
+
+    private onPanelResized(): void {
+        if (!this.root || !this.branch || this.root.hidden) return;
+        this.titleWidth = 0;
+        this.updateTitleOverflow();
+        if (!this.layoutManager.hasCustomSize) {
+            this.placementKey = "";
+            this.positionPanel();
+        }
+        if (this.activeViewMode() === "map") {
+            const currentW = Math.max(260, Math.round(this.root.clientWidth || DEFAULT_SVG_WIDTH));
+            if (Math.abs(currentW - this.svgWidth) >= 20) {
+                this.svgWidth = currentW;
+                this.rerenderSvgOnly();
+            }
+        }
+    }
+
+    private rerenderSvgOnly(): void {
+        if (!this.svg || !this.branch) return;
+        const parent = this.svg.parentElement;
+        if (!parent) return;
+        const nextSvg = this.createSvg();
+        parent.replaceChild(nextSvg, this.svg);
+        this.svg = nextSvg;
+        this.renderSvgNodes();
+        this.applyHighlightDom();
     }
 
     private ensureRoot(): void {
@@ -172,7 +225,7 @@ export class BranchPreviewView extends Component {
         this.root.addEventListener("pointerenter", () => this.callbacks.hold("mini"));
         this.root.addEventListener("pointerleave", () => {
             this.highlight(undefined);
-            if (this.layoutManager.dragging) return;
+            if (this.layoutManager.active) return;
             if (!this.root?.contains(this.root.ownerDocument.activeElement)) this.callbacks.leave("mini");
         });
         this.root.addEventListener("focusin", () => this.callbacks.hold("mini"));
@@ -214,6 +267,7 @@ export class BranchPreviewView extends Component {
         const mode = this.activeViewMode();
         const style = this.visualStyle();
         const neighborCount = Math.max(0, this.branch.nodes.length - 1);
+        this.svgWidth = Math.max(260, Math.round((this.root.clientWidth || Number.parseFloat(this.root.style.width) || DEFAULT_SVG_WIDTH)));
 
         this.root.hidden = false;
         this.root.dataset.anchor = this.branch.anchor;
@@ -245,7 +299,29 @@ export class BranchPreviewView extends Component {
         }
 
         this.renderControls();
+        this.renderResizeHandles();
         this.applyHighlightDom();
+    }
+
+    private renderResizeHandles(): void {
+        if (!this.root) return;
+        const edges: ResizeEdge[] = ["e", "w", "s", "se", "sw"];
+        for (const edge of edges) {
+            const handle = this.root.createDiv({
+                cls: `eg-branch-preview-resize is-${edge}`,
+                attr: {
+                    "data-resize": edge,
+                    "aria-hidden": "true",
+                    title: edge === "se" ? "拖动调节大小，双击恢复默认" : "",
+                },
+            });
+            handle.addEventListener("pointerdown", event => this.layoutManager.startResize(event, edge));
+            handle.addEventListener("dblclick", event => {
+                event.preventDefault();
+                event.stopPropagation();
+                this.layoutManager.resetSize();
+            });
+        }
     }
 
     /** 一体化极简顶区：隐形可拖动，标题直为主角，去除多余标题栏与硬分割线。 */
@@ -348,7 +424,7 @@ export class BranchPreviewView extends Component {
     private createSvg(): SVGSVGElement {
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         svg.classList.add("eg-branch-preview-svg");
-        svg.setAttribute("viewBox", `0 0 ${SVG_WIDTH} 160`);
+        svg.setAttribute("viewBox", `0 0 ${this.svgWidth} 160`);
         svg.setAttribute("role", "img");
         svg.setAttribute("aria-label", "局部关联图");
         const defs = document.createElementNS(svg.namespaceURI, "defs");
@@ -444,8 +520,8 @@ export class BranchPreviewView extends Component {
         const padY = 14;
         const vbTop = Math.floor(minY - padY);
         const vbHeight = Math.max(92, Math.ceil(maxY - minY + padY * 2));
-        this.svg.setAttribute("viewBox", `0 ${vbTop} ${SVG_WIDTH} ${vbHeight}`);
-        this.svg.style.aspectRatio = `${SVG_WIDTH} / ${vbHeight}`;
+        this.svg.setAttribute("viewBox", `0 ${vbTop} ${this.svgWidth} ${vbHeight}`);
+        this.svg.style.aspectRatio = `${this.svgWidth} / ${vbHeight}`;
     }
 
     private renderSvgNode(path: string, position: Point | undefined, dense: boolean): { minY: number; maxY: number } {
@@ -532,7 +608,8 @@ export class BranchPreviewView extends Component {
         const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
         label.classList.add("eg-branch-preview-label");
 
-        const dx = position.x - SVG_CX;
+        const cx = this.svgWidth / 2;
+        const dx = position.x - cx;
         const dy = position.y - SVG_CY;
         const dist = Math.hypot(dx, dy) || 1;
         const cos = dx / dist;
@@ -558,19 +635,19 @@ export class BranchPreviewView extends Component {
                 labelTop = y - 10;
                 labelBottom = y + 4;
             }
-            maxChars = dense ? 10 : 14;
+            maxChars = dense ? 10 : Math.min(24, Math.max(14, Math.floor(this.svgWidth / 22)));
         } else if (cos > 0) {
             anchor = "start";
             x = pad;
             y = 4;
-            const avail = Math.max(46, SVG_WIDTH - (position.x + pad) - 6);
-            maxChars = Math.max(5, Math.min(11, Math.floor(avail / 10.5)));
+            const avail = Math.max(46, this.svgWidth - (position.x + pad) - 8);
+            maxChars = Math.max(5, Math.min(22, Math.floor(avail / 10.5)));
         } else {
             anchor = "end";
             x = -pad;
             y = 4;
-            const avail = Math.max(46, (position.x - pad) - 6);
-            maxChars = Math.max(5, Math.min(11, Math.floor(avail / 10.5)));
+            const avail = Math.max(46, (position.x - pad) - 8);
+            maxChars = Math.max(5, Math.min(22, Math.floor(avail / 10.5)));
         }
 
         label.setAttribute("text-anchor", anchor);
@@ -850,15 +927,17 @@ export class BranchPreviewView extends Component {
 
     private layout(paths: string[]): Map<string, Point> {
         const positions = new Map<string, Point>();
+        const cx = this.svgWidth / 2;
         const anchor = this.branch?.anchor ?? paths[0];
-        if (anchor) positions.set(anchor, { x: SVG_CX, y: SVG_CY });
+        if (anchor) positions.set(anchor, { x: cx, y: SVG_CY });
         const others = paths.filter(path => path !== anchor);
         const dense = others.length > AUTO_LIST_THRESHOLD;
-        const radius = dense ? 54 : Math.min(68, Math.max(54, 44 + others.length * 3.5));
+        const widthBonus = Math.max(0, Math.min(36, (this.svgWidth - DEFAULT_SVG_WIDTH) * 0.16));
+        const radius = dense ? (54 + widthBonus * 0.6) : (Math.min(68, Math.max(54, 44 + others.length * 3.5)) + widthBonus);
         others.forEach((path, index) => {
             const angle = -Math.PI / 2 + (Math.PI * 2 * index) / Math.max(1, others.length);
-            const r = dense ? (index % 2 === 0 ? 54 : 82) : radius;
-            positions.set(path, { x: SVG_CX + Math.cos(angle) * r, y: SVG_CY + Math.sin(angle) * r });
+            const r = dense ? (index % 2 === 0 ? 54 + widthBonus * 0.5 : 82 + widthBonus) : radius;
+            positions.set(path, { x: cx + Math.cos(angle) * r, y: SVG_CY + Math.sin(angle) * r });
         });
         return positions;
     }
@@ -1015,6 +1094,7 @@ export class BranchPreviewView extends Component {
         if (!this.root || !this.branch || this.root.hidden) return;
         const bounds = this.instances.view.contentEl.getBoundingClientRect();
         const panel = this.instances.view.contentEl.querySelector<HTMLElement>(".eg-relations-panel");
+        this.hadRelationsPanel = !!panel;
         const blocker = panel?.getBoundingClientRect();
         const key = `${bounds.width}:${bounds.height}:${blocker?.left ?? 0}:${blocker?.width ?? 0}:${blocker?.height ?? 0}`;
         if (this.placementKey === key) {
@@ -1032,14 +1112,22 @@ export class BranchPreviewView extends Component {
         this.root.classList.remove("is-stacked");
         this.root.style.removeProperty("max-height");
         this.restoreRelationsHeight();
-        const width = Math.min(344, bounds.width - 88, blocker ? blocker.left - bounds.left - 24 : 344);
-        this.root.style.width = `${Math.max(160, width)}px`;
+        const maxAvailable = Math.max(160, Math.min(bounds.width - 24, blocker ? blocker.left - bounds.left - 24 : bounds.width - 24));
+        if (!this.layoutManager.applyCustomSize(bounds, maxAvailable)) {
+            const width = Math.min(344, bounds.width - 88, blocker ? blocker.left - bounds.left - 24 : 344);
+            this.root.style.width = `${Math.max(160, width)}px`;
+        }
+        const appliedWidth = Number.parseFloat(this.root.style.width) || 344;
         const height = Math.min(this.root.offsetHeight, bounds.height - 24);
-        let left = bounds.width - width - 64;
-        if (blocker) left = Math.min(left, blocker.left - bounds.left - width - 12);
-        this.root.style.left = `${Math.max(12, Math.min(bounds.width - width - 12, left))}px`;
+        let left = bounds.width - appliedWidth - 64;
+        if (blocker) left = Math.min(left, blocker.left - bounds.left - appliedWidth - 12);
+        this.root.style.left = `${Math.max(12, Math.min(bounds.width - appliedWidth - 12, left))}px`;
         this.root.style.top = `${Math.max(12, Math.min(bounds.height - height - 12, 52))}px`;
         this.layoutManager.restorePosition();
+        if (this.activeViewMode() === "map" && Math.abs(appliedWidth - this.svgWidth) >= 20) {
+            this.svgWidth = Math.max(260, Math.round(appliedWidth));
+            this.rerenderSvgOnly();
+        }
         this.placementKey = key;
     }
 

@@ -565,6 +565,8 @@ export class BranchExplorer extends Component {
     frame(): void {
         this.syncManualElements();
         if (!this.enabled) return;
+        // 无活跃预览且无淡入淡出任务时直接短路，避免平移/拖动期间每帧空转清理
+        if (!this.branch && !this.alpha && !this.fadeTo) return;
         const progress = this.fadeDuration ? Math.min(1, (performance.now() - this.fadeStarted) / this.fadeDuration) : 1;
         const eased = 1 - Math.pow(1 - progress, 3);
         this.alpha = this.fadeFrom + (this.fadeTo - this.fadeFrom) * eased;
